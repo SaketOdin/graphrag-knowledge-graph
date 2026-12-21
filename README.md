@@ -283,7 +283,7 @@ Forwarded ports: 8000, 7474, 7687. CI builds the same setup and runs the tests i
 - The offline reader is lexical; vector-only offline numbers understate what an LLM reader would do.
 - One global question; global-search quality is essentially unmeasured.
 
-Built with AI assistance (Claude); design decisions are documented in `docs/`.
+Designed and directed by Saket Gupta; code largely written with Claude (AI pair-programmer). Design decisions are documented in `docs/`.
 
 ## License
 
