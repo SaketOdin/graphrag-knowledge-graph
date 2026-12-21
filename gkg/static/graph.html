@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>graphrag-knowledge-graph explorer</title>
+<script src="https://unpkg.com/cytoscape@3.30.2/dist/cytoscape.min.js"></script>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 0; display: flex; height: 100vh; }
+  #side { width: 340px; padding: 12px; border-right: 1px solid #ddd; overflow: auto; }
+  #cy { flex: 1; }
+  input, select, button { font: inherit; margin: 2px 0; width: 100%; box-sizing: border-box; }
+  pre { white-space: pre-wrap; font-size: 12px; background: #f6f6f6; padding: 6px; }
+</style>
+</head>
+<body>
+<div id="side">
+  <h3>Knowledge graph explorer</h3>
+  <label>API key (if set)<input id="key" type="password"></label>
+  <label>Entity<input id="entity" value="LedgerCore"></label>
+  <label>Depth<select id="depth"><option>1</option><option selected>2</option><option>3</option></select></label>
+  <button onclick="explore()">Explore subgraph</button>
+  <hr>
+  <label>Question<input id="q" value="Which teams depend on LedgerCore, directly or indirectly?"></label>
+  <label>Mode<select id="mode"><option>hybrid</option><option>graph</option><option>vector</option></select></label>
+  <button onclick="ask()">Ask</button>
+  <pre id="out"></pre>
+</div>
+<div id="cy"></div>
+<script>
+const colors = {Person:"#4e79a7", Organization:"#f28e2b", Product:"#59a14f", Project:"#b07aa1", Policy:"#e15759", Event:"#9c755f"};
+const cy = cytoscape({container: document.getElementById("cy"), style: [
+  {selector: "node", style: {"label": "data(label)", "background-color": "data(color)", "font-size": 10}},
+  {selector: "edge", style: {"label": "data(label)", "font-size": 8, "curve-style": "bezier",
+                             "target-arrow-shape": "triangle", "width": 1.5}},
+  {selector: ".hl", style: {"line-color": "#d62728", "target-arrow-color": "#d62728", "width": 4}}]});
+function headers() { const k = document.getElementById("key").value; return k ? {"X-API-Key": k, "Content-Type": "application/json"} : {"Content-Type": "application/json"}; }
+function draw(nodes, paths, highlight) {
+  cy.elements().remove();
+  nodes.forEach(n => cy.add({data: {id: n.id, label: n.name, color: colors[n.type] || "#999"}}));
+  paths.forEach(p => p.edges.forEach(e => {
+    [[e.source, e.source_name], [e.target, e.target_name]].forEach(([id, name]) => {
+      if (cy.getElementById(id).empty()) cy.add({data: {id, label: name, color: "#bbb"}}); });
+    const id = e.source + e.relation + e.target;
+    if (cy.getElementById(id).empty())
+      cy.add({data: {id, source: e.source, target: e.target, label: e.relation + (e.valid_to ? " (ended)" : "")},
+              classes: highlight ? "hl" : ""});
+  }));
+  cy.layout({name: "cose", animate: false}).run();
+}
+async function explore() {
+  const e = encodeURIComponent(document.getElementById("entity").value);
+  const d = document.getElementById("depth").value;
+  const r = await fetch(`/v1/graph/subgraph?entity=${e}&depth=${d}`, {headers: headers()});
+  const j = await r.json();
+  if (!r.ok) { document.getElementById("out").textContent = JSON.stringify(j); return; }
+  draw(j.nodes, j.edges, false);
+}
+async function ask() {
+  const body = JSON.stringify({question: document.getElementById("q").value, mode: document.getElementById("mode").value});
+  const r = await fetch("/v1/ask", {method: "POST", headers: headers(), body});
+  const j = await r.json();
+  if (!r.ok) { document.getElementById("out").textContent = JSON.stringify(j); return; }
+  const a = j.answer;
+  document.getElementById("out").textContent =
+    (a.abstained ? "(abstained) " : "") + a.text + "\n\ncitations: " + a.citations.map(c => c.chunk_id).join(", ") +
+    "\n\ncypher (equivalent):\n" + j.cypher;
+  if (a.paths.length) draw([], a.paths, true);
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,16 @@
+services:
+  app:
+    image: "mcr.microsoft.com/devcontainers/python:1-3.12-bookworm"
+    volumes:
+      - "..:/workspace:cached"
+    command: "sleep infinity"
+  neo4j:
+    image: "neo4j:5"
+    restart: "unless-stopped"
+    network_mode: "service:app"
+    environment:
+      NEO4J_AUTH: "neo4j/devcontainer-pass"
+    volumes:
+      - "neo4jdata:/data"
+volumes:
+  neo4jdata: {}

@@ -1,0 +1,540 @@
+# Deterministic extraction fixtures + gold labels for the bundled corpus.
+#
+#   E <EntityType> | <mention as written in the doc> | <gold canonical id> [| alias; alias]
+#   R <source mention> | <RELATION> | <target mention> | <valid_from YYYY-MM or blank> | <valid_to or blank> | <evidence quote>
+#
+# The offline FixtureExtractor returns these lines as if they were Claude's structured output,
+# with the gold canonical id REMOVED: entity resolution has to reconstruct identities itself.
+# The canonical ids are only used to score resolution and extraction.
+
+# doc: org-001-company-overview
+E Organization | Halcyon Systems | halcyon-systems
+E Person | Victor Alvarez | victor-alvarez
+E Organization | Engineering | engineering
+E Person | Grace Park | grace-park
+E Organization | Security Office | security-office
+E Person | Elena Sokolova | elena-sokolova
+E Organization | Risk & Compliance Team | risk-compliance-team
+E Person | Nadia Petrova | nadia-petrova
+E Organization | Finance Department | finance-department
+E Person | Samuel Reed | samuel-reed
+E Organization | People Operations | people-operations
+E Person | Laura Chen | laura-chen
+R Victor Alvarez | LEADS | Halcyon Systems | | | Victor Alvarez is the chief executive officer of Halcyon Systems
+R Engineering | PART_OF | Halcyon Systems | | | are the five departments of Halcyon Systems
+R Security Office | PART_OF | Halcyon Systems | | | are the five departments of Halcyon Systems
+R Risk & Compliance Team | PART_OF | Halcyon Systems | | | are the five departments of Halcyon Systems
+R Finance Department | PART_OF | Halcyon Systems | | | are the five departments of Halcyon Systems
+R People Operations | PART_OF | Halcyon Systems | | | are the five departments of Halcyon Systems
+R Grace Park | LEADS | Engineering | | | Engineering is led by Grace Park
+R Elena Sokolova | LEADS | Security Office | | | The Security Office is led by Elena Sokolova
+R Nadia Petrova | LEADS | Risk & Compliance Team | | | The Risk & Compliance Team is led by Nadia Petrova
+R Samuel Reed | LEADS | Finance Department | | | The Finance Department is led by Samuel Reed
+R Laura Chen | LEADS | People Operations | | | People Operations is led by Laura Chen
+R Grace Park | REPORTS_TO | Victor Alvarez | | | Grace Park, Elena Sokolova and Nadia Petrova report to Victor Alvarez
+R Elena Sokolova | REPORTS_TO | Victor Alvarez | | | Grace Park, Elena Sokolova and Nadia Petrova report to Victor Alvarez
+R Nadia Petrova | REPORTS_TO | Victor Alvarez | | | Grace Park, Elena Sokolova and Nadia Petrova report to Victor Alvarez
+
+# doc: org-002-platform-engineering-2023
+E Organization | Platform Engineering | platform-engineering
+E Organization | Halcyon Systems | halcyon-systems
+E Person | Marcus Bell | marcus-bell
+E Organization | Payments Team | payments-team
+E Organization | Identity Team | identity-team
+E Organization | Data Platform Team | data-platform-team
+E Person | Daniel Okafor | daniel-okafor
+E Person | Aisha Khan | aisha-khan
+E Person | Tomás Ortega | tomas-ortega
+R Platform Engineering | PART_OF | Halcyon Systems | | | Platform Engineering is the department that runs the core services of Halcyon Systems
+R Marcus Bell | LEADS | Platform Engineering | 2021-01 | | Marcus Bell has led Platform Engineering since January 2021
+R Payments Team | PART_OF | Platform Engineering | 2021-01 | | have been part of Platform Engineering since January 2021
+R Identity Team | PART_OF | Platform Engineering | 2021-01 | | have been part of Platform Engineering since January 2021
+R Data Platform Team | PART_OF | Platform Engineering | 2021-01 | | have been part of Platform Engineering since January 2021
+R Daniel Okafor | LEADS | Payments Team | | | Daniel Okafor leads the Payments Team
+R Aisha Khan | LEADS | Identity Team | | | Aisha Khan leads the Identity Team
+R Tomás Ortega | LEADS | Data Platform Team | | | Tomás Ortega leads the Data Platform Team
+R Daniel Okafor | REPORTS_TO | Marcus Bell | | | All three team leads report to Marcus Bell
+R Aisha Khan | REPORTS_TO | Marcus Bell | | | All three team leads report to Marcus Bell
+R Tomás Ortega | REPORTS_TO | Marcus Bell | | | All three team leads report to Marcus Bell
+
+# doc: org-003-reorg-2024
+E Event | 2024 Engineering Reorganization | reorg-2024
+E Organization | Platform Engineering | platform-engineering
+E Organization | Payments Team | payments-team
+E Organization | Identity Team | identity-team
+E Organization | Data Platform Team | data-platform-team
+E Organization | Engineering | engineering
+E Person | Grace Park | grace-park
+E Person | Daniel Okafor | daniel-okafor
+E Person | Aisha Khan | aisha-khan
+E Person | Tomás Ortega | tomas-ortega
+E Person | Marcus Bell | marcus-bell
+E Person | Elena Sokolova | elena-sokolova
+E Organization | Security Office | security-office
+E Product | Notify | notify
+E Organization | Mobile Team | mobile-team
+R 2024 Engineering Reorganization | AFFECTED | Platform Engineering | 2024-03 | | the 2024 Engineering Reorganization dissolves the Platform Engineering department
+R Marcus Bell | LEADS | Platform Engineering | | 2024-03 | the 2024 Engineering Reorganization dissolves the Platform Engineering department
+R Payments Team | PART_OF | Platform Engineering | | 2024-03 | move out of Platform Engineering and become part of Engineering
+R Identity Team | PART_OF | Platform Engineering | | 2024-03 | move out of Platform Engineering and become part of Engineering
+R Data Platform Team | PART_OF | Platform Engineering | | 2024-03 | move out of Platform Engineering and become part of Engineering
+R Payments Team | PART_OF | Engineering | 2024-03 | | move out of Platform Engineering and become part of Engineering
+R Identity Team | PART_OF | Engineering | 2024-03 | | move out of Platform Engineering and become part of Engineering
+R Data Platform Team | PART_OF | Engineering | 2024-03 | | move out of Platform Engineering and become part of Engineering
+R Grace Park | LEADS | Engineering | | | which is led by Grace Park
+R Daniel Okafor | REPORTS_TO | Grace Park | 2024-03 | | now report to Grace Park instead of Marcus Bell
+R Aisha Khan | REPORTS_TO | Grace Park | 2024-03 | | now report to Grace Park instead of Marcus Bell
+R Tomás Ortega | REPORTS_TO | Grace Park | 2024-03 | | now report to Grace Park instead of Marcus Bell
+R Daniel Okafor | REPORTS_TO | Marcus Bell | | 2024-03 | now report to Grace Park instead of Marcus Bell
+R Aisha Khan | REPORTS_TO | Marcus Bell | | 2024-03 | now report to Grace Park instead of Marcus Bell
+R Tomás Ortega | REPORTS_TO | Marcus Bell | | 2024-03 | now report to Grace Park instead of Marcus Bell
+R Marcus Bell | REPORTS_TO | Grace Park | 2024-03 | | Marcus Bell becomes a principal engineer and reports to Grace Park
+R Elena Sokolova | WORKS_FOR | Identity Team | | 2024-03 | Elena Sokolova leaves the Identity Team and joins the Security Office as its leader
+R Elena Sokolova | WORKS_FOR | Security Office | 2024-03 | | Elena Sokolova leaves the Identity Team and joins the Security Office as its leader
+R Elena Sokolova | LEADS | Security Office | 2024-03 | | Elena Sokolova leaves the Identity Team and joins the Security Office as its leader
+R Identity Team | OWNS | Notify | | 2024-03 | Ownership of Notify moves from the Identity Team to the Mobile Team
+R Mobile Team | OWNS | Notify | 2024-03 | | Ownership of Notify moves from the Identity Team to the Mobile Team
+
+# doc: org-004-payments-team
+E Organization | Payments Team | payments-team
+E Person | Daniel Okafor | daniel-okafor
+E Person | Mei Lin | mei-lin
+E Person | Dan Okafor | daniel-okafor
+E Product | Halcyon Pay | halcyon-pay
+E Product | LedgerCore | ledgercore
+E Organization | Core Ledger Team | core-ledger-team
+E Person | Rahul Verma | rahul-verma
+R Daniel Okafor | LEADS | Payments Team | | | The Payments Team is led by Daniel Okafor
+R Mei Lin | WORKS_FOR | Payments Team | | | Mei Lin is a senior engineer on the Payments Team
+R Mei Lin | REPORTS_TO | Dan Okafor | | | reports to Dan Okafor
+R Payments Team | OWNS | Halcyon Pay | | | The Payments Team owns Halcyon Pay
+R Payments Team | OWNS | LedgerCore | 2022-01 | 2025-04 | From January 2022 until April 2025 the Payments Team also owned LedgerCore
+R Core Ledger Team | OWNS | LedgerCore | 2025-04 | | that service is now owned by the Core Ledger Team
+R Rahul Verma | WORKS_FOR | Payments Team | | 2025-04 | Rahul Verma worked for the Payments Team until April 2025
+R Rahul Verma | WORKS_FOR | Core Ledger Team | 2025-04 | | when he moved to the Core Ledger Team
+
+# doc: org-005-identity-team
+E Person | Aisha Khan | aisha-khan
+E Organization | Identity Team | identity-team
+E Person | Jonas Weber | jonas-weber
+E Product | AuthHub | authhub
+E Product | Notify | notify
+R Aisha Khan | LEADS | Identity Team | | | Aisha Khan leads the Identity Team
+R Jonas Weber | WORKS_FOR | Identity Team | | | Jonas Weber is a staff engineer who works for the Identity Team
+R Jonas Weber | REPORTS_TO | Aisha Khan | | | reports to Aisha Khan
+R Identity Team | OWNS | AuthHub | | | The Identity Team owns AuthHub
+R Identity Team | OWNS | Notify | | 2024-03 | Until March 2024 the team also owned Notify
+
+# doc: org-006-data-platform-team
+E Person | Tomás Ortega | tomas-ortega
+E Organization | Data Platform Team | data-platform-team
+E Person | Lena Fischer | lena-fischer
+E Person | Tomas Ortega | tomas-ortega
+E Product | Kestrel | kestrel
+R Tomás Ortega | LEADS | Data Platform Team | | | Tomás Ortega leads the Data Platform Team
+R Lena Fischer | WORKS_FOR | Data Platform Team | | | Lena Fischer works for the Data Platform Team as a data engineer
+R Lena Fischer | REPORTS_TO | Tomas Ortega | | | reports to Tomas Ortega
+R Data Platform Team | OWNS | Kestrel | | | The Data Platform Team owns Kestrel
+
+# doc: org-007-mobile-team
+E Person | Sofia Rossi | sofia-rossi
+E Organization | Mobile Team | mobile-team
+E Person | Kwame Mensah | kwame-mensah
+E Product | Halcyon Wallet | halcyon-wallet
+E Product | Notify | notify
+R Sofia Rossi | LEADS | Mobile Team | | | Sofia Rossi leads the Mobile Team
+R Kwame Mensah | WORKS_FOR | Mobile Team | | | Kwame Mensah works for the Mobile Team
+R Kwame Mensah | REPORTS_TO | Sofia Rossi | | | reports to Sofia Rossi
+R Mobile Team | OWNS | Halcyon Wallet | | | The Mobile Team owns Halcyon Wallet
+R Mobile Team | OWNS | Notify | 2024-03 | | Since March 2024 the Mobile Team has also owned Notify
+
+# doc: org-008-fraud-analytics-team
+E Organization | Fraud Analytics Team | fraud-analytics-team
+E Organization | Risk & Compliance Team | risk-compliance-team
+E Person | Omar Haddad | omar-haddad
+E Organization | Fraud Analytics | fraud-analytics-team
+E Person | Nadia Petrova | nadia-petrova
+E Person | Hannah Cole | hannah-cole
+E Product | Sentinel | sentinel
+R Fraud Analytics Team | PART_OF | Risk & Compliance Team | | | The Fraud Analytics Team is part of the Risk & Compliance Team
+R Omar Haddad | LEADS | Fraud Analytics | | | Omar Haddad leads Fraud Analytics
+R Omar Haddad | REPORTS_TO | Nadia Petrova | | | reports to Nadia Petrova
+R Hannah Cole | WORKS_FOR | Fraud Analytics Team | | | Hannah Cole is a data scientist who works for the Fraud Analytics Team
+R Hannah Cole | REPORTS_TO | Omar Haddad | | | reports to Omar Haddad
+R Fraud Analytics Team | OWNS | Sentinel | | | The Fraud Analytics Team owns Sentinel
+
+# doc: org-009-core-ledger-team
+E Organization | Halcyon Systems | halcyon-systems
+E Organization | Core Ledger Team | core-ledger-team
+E Product | LedgerCore | ledgercore
+E Organization | Payments Team | payments-team
+E Person | Priya Raman | priya-raman
+E Person | Priya | priya-raman
+E Person | Grace Park | grace-park
+E Person | Marcus Bell | marcus-bell
+E Person | Rahul Verma | rahul-verma
+E Person | P. Raman | priya-raman
+E Organization | Engineering | engineering
+R Core Ledger Team | OWNS | LedgerCore | 2025-04 | | Ownership of LedgerCore moves from the Payments Team to the Core Ledger Team
+R Payments Team | OWNS | LedgerCore | | 2025-04 | Ownership of LedgerCore moves from the Payments Team to the Core Ledger Team
+R Priya Raman | LEADS | Core Ledger Team | 2025-04 | | Priya Raman leads the Core Ledger Team
+R Priya | REPORTS_TO | Grace Park | 2025-04 | | Priya now reports to Grace Park
+R Priya | REPORTS_TO | Marcus Bell | | 2025-04 | before April 2025 she reported to Marcus Bell
+R Rahul Verma | WORKS_FOR | Core Ledger Team | 2025-04 | | Rahul Verma joins the Core Ledger Team from the Payments Team
+R Rahul Verma | WORKS_FOR | Payments Team | | 2025-04 | Rahul Verma joins the Core Ledger Team from the Payments Team
+R Rahul Verma | REPORTS_TO | P. Raman | 2025-04 | | reports to P. Raman
+R Core Ledger Team | PART_OF | Engineering | 2025-04 | | The Core Ledger Team is part of Engineering
+
+# doc: org-010-security-office
+E Person | Elena Sokolova | elena-sokolova
+E Organization | Security Office | security-office
+E Person | Victor Alvarez | victor-alvarez
+E Person | Elena | elena-sokolova
+E Organization | Identity Team | identity-team
+E Policy | Zero Trust Access Policy | zero-trust-access-policy
+E Policy | Incident Response Policy v2 | incident-response-policy-v2
+R Elena Sokolova | LEADS | Security Office | | | leads the Security Office
+R Elena Sokolova | REPORTS_TO | Victor Alvarez | | | She reports to Victor Alvarez
+R Elena | WORKS_FOR | Identity Team | | 2024-03 | Before March 2024 Elena worked for the Identity Team
+R Security Office | OWNS | Zero Trust Access Policy | | | The Security Office owns the Zero Trust Access Policy
+R Security Office | OWNS | Incident Response Policy v2 | | | the Incident Response Policy v2
+
+# doc: org-011-risk-compliance
+E Person | Nadia Petrova | nadia-petrova
+E Organization | Risk & Compliance Team | risk-compliance-team
+E Person | Victor Alvarez | victor-alvarez
+E Organization | Fraud Analytics Team | fraud-analytics-team
+E Organization | Risk & Compliance | risk-compliance-team
+E Policy | Data Retention Policy v3 | data-retention-policy-v3
+E Policy | Vendor Risk Policy | vendor-risk-policy
+R Nadia Petrova | LEADS | Risk & Compliance Team | | | Nadia Petrova leads the Risk & Compliance Team
+R Nadia Petrova | REPORTS_TO | Victor Alvarez | | | reports to Victor Alvarez
+R Fraud Analytics Team | PART_OF | Risk & Compliance | | | The Fraud Analytics Team is part of Risk & Compliance
+R Risk & Compliance Team | OWNS | Data Retention Policy v3 | | | The Risk & Compliance Team owns the Data Retention Policy v3
+R Risk & Compliance Team | OWNS | Vendor Risk Policy | | | the Vendor Risk Policy
+
+# doc: org-012-engineering-leadership
+E Person | Grace Park | grace-park
+E Organization | Engineering | engineering
+E Person | Victor Alvarez | victor-alvarez
+E Person | Daniel Okafor | daniel-okafor
+E Person | Aisha Khan | aisha-khan
+E Person | Tomás Ortega | tomas-ortega
+E Person | Sofia Rossi | sofia-rossi
+E Person | Priya Raman | priya-raman
+E Person | Marcus Bell | marcus-bell
+R Grace Park | LEADS | Engineering | | | leads Engineering
+R Grace Park | REPORTS_TO | Victor Alvarez | | | She reports to Victor Alvarez
+R Daniel Okafor | REPORTS_TO | Grace Park | | | The following people report directly to Grace Park
+R Aisha Khan | REPORTS_TO | Grace Park | | | The following people report directly to Grace Park
+R Tomás Ortega | REPORTS_TO | Grace Park | | | The following people report directly to Grace Park
+R Sofia Rossi | REPORTS_TO | Grace Park | | | The following people report directly to Grace Park
+R Priya Raman | REPORTS_TO | Grace Park | | | The following people report directly to Grace Park
+R Marcus Bell | REPORTS_TO | Grace Park | | | The following people report directly to Grace Park
+
+# doc: org-013-customer-support
+E Organization | Customer Support Team | customer-support-team
+E Organization | Halcyon Systems | halcyon-systems
+E Person | Mark Bellamy | mark-bellamy
+E Person | Victor Alvarez | victor-alvarez
+E Product | Halcyon Pay | halcyon-pay
+E Product | AuthHub | authhub
+E Organization | Identity Team | identity-team
+R Customer Support Team | PART_OF | Halcyon Systems | | | The Customer Support Team is part of Halcyon Systems
+R Mark Bellamy | LEADS | Customer Support Team | | | is led by Mark Bellamy
+R Mark Bellamy | REPORTS_TO | Victor Alvarez | | | Mark Bellamy reports to Victor Alvarez
+
+# doc: org-014-people-operations
+E Organization | People Operations | people-operations
+E Person | Laura Chen | laura-chen
+E Organization | Halcyon Systems | halcyon-systems
+E Policy | Remote Work Policy 2025 | remote-work-policy-2025
+R Laura Chen | LEADS | People Operations | | | People Operations is led by Laura Chen
+R People Operations | PART_OF | Halcyon Systems | | | is part of Halcyon Systems
+R People Operations | OWNS | Remote Work Policy 2025 | | | People Operations owns the Remote Work Policy 2025
+
+# doc: org-015-finance
+E Person | Samuel Reed | samuel-reed
+E Organization | Finance Department | finance-department
+E Policy | Travel and Expense Policy | travel-expense-policy
+E Organization | CloudNimbus | cloudnimbus
+E Organization | SignalPost | signalpost
+R Samuel Reed | LEADS | Finance Department | | | Samuel Reed leads the Finance Department
+R Finance Department | OWNS | Travel and Expense Policy | | | The Finance Department owns the Travel and Expense Policy
+
+# doc: prod-001-halcyon-pay
+E Product | Halcyon Pay | halcyon-pay | HPay
+E Organization | Payments Team | payments-team
+E Product | LedgerCore | ledgercore
+E Product | AuthHub | authhub
+E Product | Sentinel | sentinel
+R Payments Team | OWNS | Halcyon Pay | | | Halcyon Pay is owned by the Payments Team
+R Halcyon Pay | DEPENDS_ON | LedgerCore | | | Halcyon Pay depends on LedgerCore for balances and postings
+R Halcyon Pay | DEPENDS_ON | AuthHub | | | on AuthHub for merchant authentication
+R Halcyon Pay | DEPENDS_ON | Sentinel | | | on Sentinel for fraud checks
+
+# doc: prod-002-ledgercore
+E Product | LedgerCore | ledgercore
+E Organization | Core Ledger Team | core-ledger-team
+E Organization | CloudNimbus | cloudnimbus
+R Core Ledger Team | OWNS | LedgerCore | | | LedgerCore is owned by the Core Ledger Team
+R LedgerCore | DEPENDS_ON | CloudNimbus | | | LedgerCore depends on CloudNimbus object storage
+
+# doc: prod-003-authhub
+E Product | AuthHub | authhub | Auth Hub
+E Organization | Identity Team | identity-team
+E Project | Project Cobalt | project-cobalt
+R Identity Team | OWNS | AuthHub | | | AuthHub is owned by the Identity Team
+R Project Cobalt | DELIVERS | AuthHub | | | Passkey support was added to AuthHub by Project Cobalt
+
+# doc: prod-004-halcyon-wallet
+E Product | Halcyon Wallet | halcyon-wallet
+E Organization | Mobile Team | mobile-team
+E Product | Halcyon Pay | halcyon-pay
+E Product | AuthHub | authhub
+E Product | Notify | notify
+R Mobile Team | OWNS | Halcyon Wallet | | | The Mobile Team owns Halcyon Wallet
+R Halcyon Wallet | DEPENDS_ON | Halcyon Pay | | | Halcyon Wallet depends on Halcyon Pay for payments
+R Halcyon Wallet | DEPENDS_ON | AuthHub | | | on AuthHub for sign-in
+R Halcyon Wallet | DEPENDS_ON | Notify | | | on Notify for push notifications
+
+# doc: prod-005-sentinel
+E Product | Sentinel | sentinel
+E Organization | Fraud Analytics Team | fraud-analytics-team
+E Product | Kestrel | kestrel
+E Product | LedgerCore | ledgercore
+R Fraud Analytics Team | OWNS | Sentinel | | | Sentinel is owned by the Fraud Analytics Team
+R Sentinel | DEPENDS_ON | Kestrel | | | Sentinel depends on Kestrel for feature data
+R Sentinel | DEPENDS_ON | LedgerCore | | | on LedgerCore for account history
+
+# doc: prod-006-kestrel
+E Product | Kestrel | kestrel
+E Organization | Data Platform Team | data-platform-team
+E Organization | CloudNimbus | cloudnimbus
+E Product | Kestrel data platform | kestrel
+E Policy | Data Retention Policy v3 | data-retention-policy-v3
+R Data Platform Team | OWNS | Kestrel | | | Kestrel is owned by the Data Platform Team
+R Kestrel | DEPENDS_ON | CloudNimbus | | | Kestrel depends on CloudNimbus for storage and compute
+R Data Retention Policy v3 | GOVERNS | Kestrel data platform | | | retains raw event data according to the Data Retention Policy v3
+
+# doc: prod-007-notify
+E Product | Notify | notify
+E Organization | Mobile Team | mobile-team
+E Organization | SignalPost | signalpost
+R Mobile Team | OWNS | Notify | | | Notify is owned by the Mobile Team
+R Notify | DEPENDS_ON | SignalPost | | | Notify depends on SignalPost
+
+# doc: prod-008-vendor-directory
+E Organization | CloudNimbus | cloudnimbus
+E Organization | Halcyon Systems | halcyon-systems
+E Organization | SignalPost | signalpost
+E Product | Notify | notify
+E Policy | Vendor Risk Policy | vendor-risk-policy
+R Notify | DEPENDS_ON | SignalPost | | | SignalPost is the SMS delivery provider used by Notify
+R Vendor Risk Policy | GOVERNS | CloudNimbus | | | Both vendors are governed by the Vendor Risk Policy
+R Vendor Risk Policy | GOVERNS | SignalPost | | | Both vendors are governed by the Vendor Risk Policy
+
+# doc: proj-001-atlas-charter
+E Project | Project Atlas | project-atlas
+E Product | LedgerCore | ledgercore
+E Person | Priya Raman | priya-raman
+E Project | Atlas | project-atlas
+E Project | Project Delta | project-delta
+E Product | Kestrel | kestrel
+R Project Atlas | DELIVERS | LedgerCore | | | Project Atlas delivers LedgerCore
+R Priya Raman | LEADS | Project Atlas | 2023-06 | | is led by Priya Raman, starting June 2023
+R Atlas | DEPENDS_ON | Project Delta | | | Atlas depends on Project Delta
+
+# doc: proj-002-atlas-leadership-change
+E Person | Marcus Bell | marcus-bell
+E Project | Project Atlas | project-atlas
+E Person | Priya Raman | priya-raman
+E Person | Priya | priya-raman
+E Project | Atlas | project-atlas
+R Marcus Bell | LEADS | Project Atlas | 2024-09 | | In September 2024 Marcus Bell took over leadership of Project Atlas from Priya Raman
+R Priya Raman | LEADS | Project Atlas | | 2024-09 | In September 2024 Marcus Bell took over leadership of Project Atlas from Priya Raman
+R Marcus Bell | LEADS | Atlas | | | Marcus Bell now leads Atlas
+
+# doc: proj-003-beacon
+E Project | Project Beacon | project-beacon
+E Product | Halcyon Wallet | halcyon-wallet
+E Person | Sofia Rossi | sofia-rossi
+E Project | Beacon | project-beacon
+E Project | Project Cobalt | project-cobalt
+R Sofia Rossi | LEADS | Project Beacon | | | Sofia Rossi leads Project Beacon
+R Project Beacon | DELIVERS | Halcyon Wallet | | | the project delivers the new Halcyon Wallet experience
+R Beacon | DEPENDS_ON | Project Cobalt | | | Beacon depends on Project Cobalt
+
+# doc: proj-004-cobalt
+E Project | Project Cobalt | project-cobalt
+E Product | AuthHub | authhub
+E Person | Jonas Weber | jonas-weber
+E Policy | Zero Trust Access Policy | zero-trust-access-policy
+R Jonas Weber | LEADS | Project Cobalt | | | Jonas Weber leads Project Cobalt
+R Project Cobalt | DELIVERS | AuthHub | | | Project Cobalt delivers AuthHub passkeys
+R Zero Trust Access Policy | GOVERNS | Project Cobalt | | | is governed by the Zero Trust Access Policy
+
+# doc: proj-005-delta
+E Project | Project Delta | project-delta
+E Product | Kestrel | kestrel
+E Person | Lena Fischer | lena-fischer
+R Lena Fischer | LEADS | Project Delta | | | Lena Fischer leads Project Delta
+R Project Delta | DELIVERS | Kestrel | | | Project Delta delivers Kestrel
+
+# doc: proj-006-ember
+E Project | Project Ember | project-ember
+E Product | Sentinel | sentinel
+E Person | Hannah Cole | hannah-cole
+E Project | Project Delta | project-delta
+R Hannah Cole | LEADS | Project Ember | | | Hannah Cole leads Project Ember
+R Project Ember | DELIVERS | Sentinel | | | Hannah Cole leads Project Ember, which delivers Sentinel
+R Project Ember | DEPENDS_ON | Project Delta | | | Project Ember depends on Project Delta
+
+# doc: proj-007-status-q2-2025
+E Project | Atlas | project-atlas
+E Product | LedgerCore | ledgercore
+E Person | Marcus Bell | marcus-bell
+E Project | Delta | project-delta
+E Project | Beacon | project-beacon
+E Person | Kwame Mensah | kwame-mensah
+E Product | Halcyon Wallet | halcyon-wallet
+E Project | Cobalt | project-cobalt
+E Person | Lena Fischer | lena-fischer
+E Product | Kestrel | kestrel
+R Atlas | DEPENDS_ON | Delta | | | Atlas remains blocked on Delta
+R Beacon | DEPENDS_ON | Cobalt | | | Beacon still depends on Cobalt
+
+# doc: pol-001-data-retention-v1
+E Policy | Data Retention Policy v1 | data-retention-policy-v1
+E Organization | Halcyon Systems | halcyon-systems
+E Organization | Risk & Compliance Team | risk-compliance-team
+R Risk & Compliance Team | OWNS | Data Retention Policy v1 | | | The policy is owned by the Risk & Compliance Team
+
+# doc: pol-002-data-retention-v2
+E Policy | Data Retention Policy v2 | data-retention-policy-v2
+E Policy | Data Retention Policy v1 | data-retention-policy-v1
+E Organization | Risk & Compliance Team | risk-compliance-team
+R Data Retention Policy v2 | SUPERSEDES | Data Retention Policy v1 | 2023-02 | | The Data Retention Policy v2 supersedes the Data Retention Policy v1 from February 2023
+R Risk & Compliance Team | OWNS | Data Retention Policy v2 | | | The Risk & Compliance Team owns this policy
+
+# doc: pol-003-data-retention-v3
+E Policy | Data Retention Policy v3 | data-retention-policy-v3 | DRP v3
+E Policy | Data Retention Policy v2 | data-retention-policy-v2
+E Product | LedgerCore | ledgercore
+E Product | Kestrel | kestrel
+E Organization | Risk & Compliance Team | risk-compliance-team
+R Data Retention Policy v3 | SUPERSEDES | Data Retention Policy v2 | 2025-06 | | The Data Retention Policy v3 (DRP v3) supersedes the Data Retention Policy v2 from June 2025
+R Data Retention Policy v3 | GOVERNS | LedgerCore | | | DRP v3 governs LedgerCore and Kestrel
+R Data Retention Policy v3 | GOVERNS | Kestrel | | | DRP v3 governs LedgerCore and Kestrel
+R Risk & Compliance Team | OWNS | Data Retention Policy v3 | | | The Risk & Compliance Team owns the policy
+
+# doc: pol-004-access-control-policy
+E Policy | Access Control Policy | access-control-policy
+E Organization | Security Office | security-office
+R Security Office | OWNS | Access Control Policy | | | The Access Control Policy is owned by the Security Office
+
+# doc: pol-005-zero-trust-access
+E Policy | Zero Trust Access Policy | zero-trust-access-policy
+E Policy | Access Control Policy | access-control-policy
+E Product | AuthHub | authhub
+E Organization | Security Office | security-office
+R Zero Trust Access Policy | SUPERSEDES | Access Control Policy | 2025-02 | | The Zero Trust Access Policy supersedes the Access Control Policy from February 2025
+R Zero Trust Access Policy | GOVERNS | AuthHub | | | The Zero Trust Access Policy governs AuthHub
+R Security Office | OWNS | Zero Trust Access Policy | | | is owned by the Security Office
+
+# doc: pol-006-incident-response-v1
+E Policy | Incident Response Policy v1 | incident-response-policy-v1
+E Organization | Security Office | security-office
+R Security Office | OWNS | Incident Response Policy v1 | | | The policy is owned by the Security Office
+
+# doc: pol-007-incident-response-v2
+E Policy | Incident Response Policy v2 | incident-response-policy-v2
+E Policy | Incident Response Policy v1 | incident-response-policy-v1
+E Organization | Security Office | security-office
+R Incident Response Policy v2 | SUPERSEDES | Incident Response Policy v1 | 2024-11 | | The Incident Response Policy v2 supersedes the Incident Response Policy v1 from November 2024
+R Security Office | OWNS | Incident Response Policy v2 | | | The Security Office owns the policy
+
+# doc: pol-008-travel-expense
+E Policy | Travel and Expense Policy | travel-expense-policy
+E Organization | Finance Department | finance-department
+R Finance Department | OWNS | Travel and Expense Policy | | | The Travel and Expense Policy is owned by the Finance Department
+
+# doc: pol-009-remote-work-2021
+E Policy | Remote Work Policy 2021 | remote-work-policy-2021
+E Organization | People Operations | people-operations
+R People Operations | OWNS | Remote Work Policy 2021 | | | It is owned by People Operations
+
+# doc: pol-010-remote-work-2025
+E Policy | Remote Work Policy 2025 | remote-work-policy-2025
+E Policy | Remote Work Policy 2021 | remote-work-policy-2021
+E Organization | People Operations | people-operations
+R Remote Work Policy 2025 | SUPERSEDES | Remote Work Policy 2021 | 2025-01 | | The Remote Work Policy 2025 supersedes the Remote Work Policy 2021 from January 2025
+R People Operations | OWNS | Remote Work Policy 2025 | | | People Operations owns the policy
+
+# doc: pol-011-vendor-risk
+E Policy | Vendor Risk Policy | vendor-risk-policy
+E Organization | Risk & Compliance Team | risk-compliance-team
+E Organization | CloudNimbus | cloudnimbus
+E Organization | SignalPost | signalpost
+R Risk & Compliance Team | OWNS | Vendor Risk Policy | | | The Risk & Compliance Team owns the Vendor Risk Policy
+R Vendor Risk Policy | GOVERNS | CloudNimbus | | | The policy governs CloudNimbus and SignalPost
+R Vendor Risk Policy | GOVERNS | SignalPost | | | The policy governs CloudNimbus and SignalPost
+
+# doc: evt-001-atlas-cutover-outage
+E Event | Atlas cutover outage | atlas-cutover-outage
+E Product | LedgerCore | ledgercore
+E Project | Project Atlas | project-atlas
+E Product | Halcyon Pay | halcyon-pay
+E Person | Mei Lin | mei-lin
+E Policy | Incident Response Policy v2 | incident-response-policy-v2
+R Atlas cutover outage | AFFECTED | LedgerCore | 2025-01 | | The Atlas cutover outage affected LedgerCore and Halcyon Pay
+R Atlas cutover outage | AFFECTED | Halcyon Pay | 2025-01 | | The Atlas cutover outage affected LedgerCore and Halcyon Pay
+
+# doc: evt-002-signalpost-outage
+E Event | SignalPost SMS outage | signalpost-sms-outage
+E Organization | SignalPost | signalpost
+E Product | Notify | notify
+E Product | Halcyon Wallet | halcyon-wallet
+R SignalPost SMS outage | AFFECTED | Notify | 2025-08 | | The SignalPost SMS outage affected Notify
+
+# doc: evt-003-reorg-2024-faq
+E Event | 2024 reorganization | reorg-2024
+E Event | 2024 Engineering Reorganization | reorg-2024
+E Organization | Platform Engineering | platform-engineering
+E Organization | Payments Team | payments-team
+E Organization | Identity Team | identity-team
+E Organization | Data Platform Team | data-platform-team
+E Product | Notify | notify
+E Organization | Mobile Team | mobile-team
+R 2024 Engineering Reorganization | AFFECTED | Platform Engineering | 2024-03 | | The 2024 Engineering Reorganization affected Platform Engineering, the Payments Team, the Identity Team and the Data Platform Team
+R 2024 Engineering Reorganization | AFFECTED | Payments Team | 2024-03 | | The 2024 Engineering Reorganization affected Platform Engineering, the Payments Team, the Identity Team and the Data Platform Team
+R 2024 Engineering Reorganization | AFFECTED | Identity Team | 2024-03 | | The 2024 Engineering Reorganization affected Platform Engineering, the Payments Team, the Identity Team and the Data Platform Team
+R 2024 Engineering Reorganization | AFFECTED | Data Platform Team | 2024-03 | | The 2024 Engineering Reorganization affected Platform Engineering, the Payments Team, the Identity Team and the Data Platform Team
+R Mobile Team | OWNS | Notify | 2024-03 | | Only Notify changed owner, moving to the Mobile Team
+
+# doc: misc-001-onboarding-guide
+E Organization | Halcyon Systems | halcyon-systems
+E Product | LedgerCore | ledgercore
+E Product | AuthHub | authhub
+E Product | Kestrel | kestrel
+E Product | Halcyon Pay | halcyon-pay
+
+# doc: misc-002-newsletter-2025-07
+E Person | Rahul Verma | rahul-verma
+E Product | LedgerCore | ledgercore
+E Organization | Core Ledger Team | core-ledger-team
+E Person | Hannah Cole | hannah-cole
+E Project | Project Ember | project-ember
+E Person | Jonas Weber | jonas-weber
+E Product | AuthHub | authhub
+E Policy | Remote Work Policy 2025 | remote-work-policy-2025
+R Rahul Verma | WORKS_FOR | Core Ledger Team | | | Rahul Verma, who now works on LedgerCore reliability in the Core Ledger Team
+
+# doc: misc-003-glossary
+E Product | HPay | halcyon-pay
+E Product | Halcyon Pay | halcyon-pay
+E Policy | DRP v3 | data-retention-policy-v3
+E Policy | Data Retention Policy v3 | data-retention-policy-v3
+E Product | Kestrel | kestrel
+E Project | Atlas | project-atlas
+E Project | Project Atlas | project-atlas

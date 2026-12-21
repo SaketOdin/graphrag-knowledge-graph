@@ -1,0 +1,16 @@
+apiVersion: v1
+kind: ConfigMap
+metadata: { name: gkg-config, namespace: gkg }
+data:
+  GKG_ENV: prod
+  GKG_LLM_PROVIDER: claude
+  GKG_EXTRACTOR: claude
+  GKG_CLAUDE_MODEL: claude-opus-5-5
+  GKG_CLAUDE_EFFORT: medium
+  GKG_GRAPH_BACKEND: neo4j
+  GKG_NEO4J_URI: neo4j://neo4j.gkg.svc.cluster.local:7687
+  GKG_TOP_K: "4"
+  GKG_LOAD_CORPUS_ON_STARTUP: "false"
+# Secrets (ANTHROPIC_API_KEY, GKG_NEO4J_PASSWORD, GKG_API_KEY) live in the `gkg-secrets` Secret,
+# ideally synced from a secrets manager. Never commit them. Neo4j itself is expected to run as a
+# managed service or via the official Helm chart; it is not defined here.

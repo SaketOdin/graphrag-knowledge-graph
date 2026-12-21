@@ -1,0 +1,37 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: gkg-api, namespace: gkg }
+spec:
+  replicas: 2
+  selector: { matchLabels: { app: gkg-api } }
+  template:
+    metadata:
+      labels: { app: gkg-api }
+      annotations: { prometheus.io/scrape: "true", prometheus.io/port: "8000", prometheus.io/path: /metrics }
+    spec:
+      securityContext: { runAsNonRoot: true, runAsUser: 10001, fsGroup: 10001 }
+      containers:
+        - name: api
+          image: ghcr.io/saketodin/graphrag-knowledge-graph:latest
+          ports: [{ containerPort: 8000 }]
+          envFrom: [{ configMapRef: { name: gkg-config } }, { secretRef: { name: gkg-secrets } }]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+          volumeMounts: [{ name: tmp, mountPath: /tmp }]
+          resources:
+            requests: { cpu: 250m, memory: 512Mi }
+            limits: { cpu: "1", memory: 1Gi }
+          readinessProbe: { httpGet: { path: /readyz, port: 8000 }, periodSeconds: 5 }
+          livenessProbe: { httpGet: { path: /healthz, port: 8000 }, periodSeconds: 10 }
+      volumes:
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata: { name: gkg-api, namespace: gkg }
+spec:
+  selector: { app: gkg-api }
+  ports: [{ port: 80, targetPort: 8000 }]

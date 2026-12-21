@@ -1,0 +1,38 @@
+{
+  "name": "graphrag-knowledge-graph",
+  "dockerComposeFile": "compose.yaml",
+  "service": "app",
+  "workspaceFolder": "/workspace",
+  "shutdownAction": "stopCompose",
+  "forwardPorts": [
+    8000,
+    7474,
+    7687
+  ],
+  "features": {
+    "ghcr.io/devcontainers/features/github-cli:1": {}
+  },
+  "containerEnv": {
+    "GKG_TEST_NEO4J_URI": "bolt://localhost:7687",
+    "GKG_TEST_NEO4J_USER": "neo4j",
+    "GKG_TEST_NEO4J_PASSWORD": "devcontainer-pass",
+    "GKG_REQUIRE_NEO4J": "1",
+    "GKG_NEO4J_URI": "bolt://localhost:7687",
+    "GKG_NEO4J_PASSWORD": "devcontainer-pass"
+  },
+  "remoteEnv": {
+    "VIRTUAL_ENV": "/home/vscode/.venv",
+    "PATH": "/home/vscode/.venv/bin:${containerEnv:PATH}"
+  },
+  "postCreateCommand": "python -m venv /home/vscode/.venv && /home/vscode/.venv/bin/pip install -e \".[dev]\"",
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "ms-python.python",
+        "charliermarsh.ruff",
+        "ms-python.mypy-type-checker"
+      ]
+    }
+  },
+  "postStartCommand": "/home/vscode/.venv/bin/python .devcontainer/wait_for_neo4j.py"
+}
