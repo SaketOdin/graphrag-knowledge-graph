@@ -147,15 +147,28 @@ extraction. (Vector-only also drops here, because the offline reader's entity le
 same weaker extraction.) This is the strongest argument in the repo for measuring extraction quality
 before relying on a graph. See [ADR 0005](docs/adr/0005-when-not-to-use-a-graph.md).
 
+### Real embeddings and reranking: no clear gain here
+
+`python -m evals.run_eval --search` measures search alone on the 35 questions with supporting
+documents (four passages each, local models, no API key):
+
+| Embeddings | Reranker | First passage is right | Any of 4 is right | Share of supporting docs in 4 |
+|---|---|---|---|---|
+| hashing (default) | none | 0.74 | 0.97 | 0.83 |
+| hashing | local cross-encoder | 0.80 | 0.97 | 0.84 |
+| fastembed | none | 0.80 | 0.91 | 0.78 |
+| fastembed | local cross-encoder | 0.80 | 0.97 | 0.84 |
+
+These questions name the entities they ask about, so shared words are enough and the offline
+default stays. Questions worded differently from the documents are where real embeddings pay off
+(`agentic-rag-assistant` measures that). Turn them on with `GKG_EMBEDDING_PROVIDER=fastembed` and
+`GKG_RERANKER=local`.
+
 ### What was not run or verified
 
 - **No live Claude calls.** The Claude adapter is tested against recorded responses built from the
   installed SDK's own types (request shape, `stop_reason` handling, schema validation), not against
   the API.
-- **Neo4j was not run locally** (Docker is off on the build machine). The Neo4j adapter has a shared
-  contract suite and an end-to-end suite that run in CI against a `neo4j:5` service container and in
-  the dev container. Locally those tests were skipped (11 skipped).
-- **The Docker image and the dev container were not built locally.** CI builds both.
 - The corpus is synthetic and small. Absolute numbers will not transfer to a real corpus; the
   per-type pattern is the point.
 
@@ -194,6 +207,7 @@ curl -s localhost:8000/v1/ask -H 'Content-Type: application/json' \
 curl -s 'localhost:8000/v1/graph/subgraph?entity=LedgerCore&depth=2'
 curl -s localhost:8000/v1/documents -H 'Content-Type: application/json' \
      -d '{"documents":[{"id":"doc-1","title":"New team","text":"Ana Silva leads the Legal Department."}]}'
+curl -s localhost:8000/v1/documents/upload -F "file=@org-chart.pdf"      # or use the form on the page
 ```
 
 Real runs with Claude: set `ANTHROPIC_API_KEY` (or `ant auth login`), then
@@ -215,12 +229,14 @@ Real runs with Claude: set `ANTHROPIC_API_KEY` (or `ant auth login`), then
 
 | Area | Details |
 |---|---|
-| Ingestion | Paragraph chunker; `Extractor` port with Claude (structured outputs), fixture replay and rule-based adapters; schema, evidence and self-loop checks; content-hash incremental re-ingest and delete |
+| Documents | Upload PDF, Word, Excel, PowerPoint, HTML, CSV, JSON, Markdown or text (API, web page, `gkg ingest --docs folder`). Unchanged files are skipped, changed ones become a new version; citations name the page, slide, sheet or section |
+| Storage | With Neo4j, documents, passages and their vectors are stored next to the graph. Each document is replaced in one transaction, so a failed extraction or a crash keeps the old version; several replicas take turns writing and notice each other's changes |
+| Ingestion | Paragraph chunker; `Extractor` port with Claude (structured outputs), fixture replay and rule-based adapters; schema, evidence and self-loop checks; content-hash incremental re-ingest and delete; a few chunks are extracted at the same time |
 | Resolution | `gkg/ingest/resolution.py`: exact/compact alias, core name, acronym, descriptor suffix, person rules, trigram similarity, version guard, alias-bridging node merges; every decision logged with the rule that fired |
 | Graph store | `GraphStore` port; `NetworkXGraphStore` (MultiDiGraph) and `Neo4jGraphStore` (official driver, parameterised Cypher, unique constraint); one contract suite for both |
 | Query | Planner (Claude or scripted) → `validate_plan` → lexicon linking → `path` / `history` / `latest_version` templates; Louvain communities + cached summaries for global questions; hybrid fallback |
 | Answers | Entity ids, text, path citations (each edge with chunk ids and validity interval), chunk citations, plan, equivalent Cypher, usage and estimated cost |
-| API & CLI | FastAPI: `POST /v1/documents`, `DELETE /v1/documents/{id}`, `POST /v1/ask`, `GET /v1/graph/subgraph`, `/v1/graph/entities`, `/v1/graph/communities`, `/healthz`, `/readyz`, `/metrics`, `/` (Cytoscape page). CLI: `gkg ingest/ask/explore/communities/serve` |
+| API & CLI | FastAPI: `POST /v1/documents`, `POST /v1/documents/upload`, `GET /v1/documents`, `DELETE /v1/documents/{id}`, `POST /v1/ask`, `GET /v1/graph/subgraph`, `/v1/graph/entities`, `/v1/graph/communities`, `/healthz`, `/readyz`, `/metrics`, `/` (Cytoscape page). CLI: `gkg ingest/documents/delete/ask/explore/communities/serve` |
 | Evaluation | 40 questions (10 single-hop, 10 multi-hop, 7 aggregation + 1 global, 7 temporal, 5 unanswerable); accuracy, F1, citation P/R, support rate, edge grounding, calls/tokens/cost/latency; extraction P/R on a hand-labelled subset; resolution pairwise P/R; CI gate |
 | Ops | structlog, Prometheus, multi-stage non-root Dockerfile, docker-compose (Neo4j + API + Prometheus), k8s manifests (Deployment, Service, HPA, PDB, hardened pod), GitHub Actions (lint, types, tests, eval gate, ablation, Neo4j service-container tests, Docker build), dev container |
 
@@ -240,9 +256,10 @@ single-turn structured outputs, so there is no tool loop. Tests never touch the 
 ```
 gkg/
   schema.py domain.py ports.py container.py config.py observability.py names.py text.py
-  adapters/    memory_graph.py (networkx), neo4j_graph.py, vector.py (hashing embedder, hybrid index)
+  adapters/    memory_graph.py (networkx), neo4j_graph.py, vector.py (hashing embedder, hybrid index),
+               local_models.py (fastembed embeddings and reranker)
   extraction/  annotations.py, fixture.py (fixture replay + rule-based baseline)
-  ingest/      pipeline.py, resolution.py, merge.py
+  ingest/      pipeline.py, files.py, parsers.py, resolution.py, merge.py
   query/       planner.py, templates.py, engine.py, communities.py, lexicon.py, reader.py
   llm/         claude.py, fake.py, prompts.py
   api.py main.py cli.py static/graph.html
@@ -257,7 +274,8 @@ deploy/        k8s/, prometheus.yml
 `GKG_`-prefixed environment variables (`gkg/config.py`, `.env.example`): `GKG_LLM_PROVIDER`
 (`fake`/`claude`), `GKG_EXTRACTOR` (`fixture`/`rules`/`claude`), `GKG_GRAPH_BACKEND`
 (`memory`/`neo4j`), `GKG_NEO4J_URI`/`USER`/`PASSWORD`, `GKG_CLAUDE_EFFORT`, `GKG_TOP_K`,
-`GKG_API_KEY`, and price settings for cost estimates.
+`GKG_API_KEY`, `GKG_EMBEDDING_PROVIDER`, `GKG_RERANKER`, `GKG_MAX_UPLOAD_MB`,
+`GKG_MAX_CHUNKS_PER_DOCUMENT`, `GKG_EXTRACTION_WORKERS`, and price settings for cost estimates.
 
 ## Run in a dev container
 
@@ -279,7 +297,13 @@ Forwarded ports: 8000, 7474, 7687. CI builds the same setup and runs the tests i
 
 - Synthetic, small corpus. Offline results measure the pipeline, not Claude; the live eval has not
   been run.
-- Chunks, the vector index and the document-hash registry are in memory (Neo4j persists the graph only).
+- One API key opens everything: there are no per-document permissions (`enterprise-rag-platform` and
+  `agentic-rag-assistant` have them).
+- Facts from uploaded files are only as good as the extractor. The offline default uses simple
+  patterns for them; use `GKG_EXTRACTOR=claude` for real documents (one paid call per passage).
+- Every replica keeps the passages and vectors in memory for searching. That suits thousands of
+  passages; far beyond that, search inside Neo4j's vector index instead.
+- Scanned pages have no text to read; the upload says which pages were skipped. There is no OCR.
 - The offline reader is lexical; vector-only offline numbers understate what an LLM reader would do.
 - One global question; global-search quality is essentially unmeasured.
 

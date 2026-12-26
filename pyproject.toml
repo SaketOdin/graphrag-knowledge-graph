@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "graphrag-knowledge-graph"
-version = "0.1.0"
+version = "0.2.0"
 description = "Knowledge-graph RAG: schema-first extraction with Claude, entity resolution, Neo4j/networkx graph store, safe templated queries, community summaries, and an honest graph-vs-vector evaluation."
 readme = "README.md"
 requires-python = ">=3.11"
@@ -19,14 +19,21 @@ dependencies = [
     "neo4j>=5.26",
     "prometheus-client>=0.21",
     "structlog>=24.4",
+    "python-multipart>=0.0.18",
+    "pypdf>=5.1",
+    "python-docx>=1.1",
+    "openpyxl>=3.1",
+    "python-pptx>=1.0",
 ]
 
 [project.optional-dependencies]
+embeddings = ["fastembed>=0.6"]
 dev = [
     "httpx>=0.27",
     "pytest>=8.3",
     "ruff>=0.8",
     "mypy>=1.13",
+    "types-openpyxl>=3.1",
 ]
 
 [project.scripts]

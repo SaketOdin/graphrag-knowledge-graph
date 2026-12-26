@@ -10,8 +10,10 @@ These are single-turn structured calls (no tool loop), so there are no assistant
 
 from __future__ import annotations
 
+import html
 import json
 from typing import Any
+from xml.sax.saxutils import quoteattr
 
 from pydantic import ValidationError
 
@@ -111,7 +113,9 @@ class ClaudeExtractor:
         self._c = client
 
     def extract(self, chunk: Chunk) -> tuple[ExtractionResult, Usage]:
-        user = f"<document title=\"{chunk.title}\" chunk=\"{chunk.id}\">\n{chunk.text}\n</document>"
+        # Quotes must match the text exactly, so it isn't escaped; only its own end tag is defused.
+        text = chunk.text.replace("</document", "< /document")
+        user = f"<document title={quoteattr(chunk.title)} chunk={quoteattr(chunk.id)}>\n{text}\n</document>"
         data, usage = self._c.structured(prompts.EXTRACTION_SYSTEM, user, EXTRACTION_SCHEMA)
         try:
             return ExtractionResult.model_validate(data), usage
@@ -142,7 +146,8 @@ class ClaudeLLM:
 
     def answer_from_chunks(self, question: str, plan: QueryPlan, chunks: list[Chunk],
                            lexicon: Lexicon) -> tuple[Draft, Usage]:
-        evidence = "\n".join(f'<chunk id="{c.id}" title="{c.title}">{c.text}</chunk>' for c in chunks)
+        evidence = "\n".join(f"<chunk id={quoteattr(c.id)} title={quoteattr(c.title)}>"
+                             f"{html.escape(c.text, quote=False)}</chunk>" for c in chunks)
         return self._answer(question, evidence)
 
     def answer_from_paths(self, question: str, plan: QueryPlan, paths: list[GraphPath],

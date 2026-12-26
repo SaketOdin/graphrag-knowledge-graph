@@ -13,7 +13,7 @@ from gkg.config import Settings
 from gkg.domain import Usage
 from gkg.extraction.fixture import FixtureExtractor, RuleBasedExtractor
 from gkg.ingest.pipeline import IngestionService
-from gkg.ports import Extractor, GraphStore, ReasoningLLM
+from gkg.ports import Embedder, Extractor, GraphStore, ReasoningLLM, Reranker
 from gkg.query.communities import CommunityIndex
 from gkg.query.engine import QueryEngine
 from gkg.text import load_corpus
@@ -53,6 +53,11 @@ class Container:
         docs = load_corpus(resolve_path(self.settings.corpus_dir))
         return self.ingestion.ingest(docs).as_dict()
 
+    def load_corpus_if_empty(self) -> None:
+        """A graph that already has documents is left alone, so deleted samples stay deleted."""
+        if not self.graph.documents():
+            self.load_bundled_corpus()
+
     def cost_usd(self, usage: Usage) -> float:
         s = self.settings
         return round((usage.input_tokens * s.price_input_per_mtok + usage.output_tokens * s.price_output_per_mtok
@@ -77,7 +82,17 @@ def build_container(settings: Settings, *, llm: ReasoningLLM | None = None,
                     extractor: Extractor | None = None, graph: GraphStore | None = None) -> Container:
     graph = graph or build_graph_store(settings)
     chunks = MemoryChunkStore()
-    index = HybridVectorIndex(HashingEmbedder(settings.embedding_dim))
+    embedder: Embedder = HashingEmbedder(settings.embedding_dim)
+    reranker: Reranker | None = None
+    if settings.embedding_provider == "fastembed":
+        from gkg.adapters.local_models import FastEmbedder
+
+        embedder = FastEmbedder(settings.embedding_model)
+    if settings.reranker == "local":
+        from gkg.adapters.local_models import LocalReranker
+
+        reranker = LocalReranker(settings.rerank_model)
+    index = HybridVectorIndex(embedder, reranker=reranker, candidates=settings.rerank_candidates)
 
     claude = None
     if settings.llm_provider == "claude" or settings.extractor == "claude":
@@ -94,7 +109,7 @@ def build_container(settings: Settings, *, llm: ReasoningLLM | None = None,
         elif settings.extractor == "rules":
             extractor = RuleBasedExtractor()
         else:
-            extractor = FixtureExtractor.from_file(resolve_path(settings.annotations_path))
+            extractor = FixtureExtractor.from_file(resolve_path(settings.annotations_path), RuleBasedExtractor())
     if llm is None:
         if settings.llm_provider == "claude":
             from gkg.llm.claude import ClaudeLLM
@@ -106,7 +121,9 @@ def build_container(settings: Settings, *, llm: ReasoningLLM | None = None,
 
             llm = ScriptedLLM(load_scripted_plans(resolve_path(settings.questions_path)))
 
-    ingestion = IngestionService(graph, chunks, index, extractor, chunk_words=settings.chunk_words)
+    ingestion = IngestionService(graph, chunks, index, extractor, chunk_words=settings.chunk_words,
+                                 workers=settings.extraction_workers,
+                                 max_chunks=settings.max_chunks_per_document)
     communities = CommunityIndex(graph, llm, seed=settings.community_seed)
-    engine = QueryEngine(graph, index, chunks, llm, communities, lambda: ingestion.version, settings.top_k)
+    engine = QueryEngine(graph, index, chunks, llm, communities, ingestion.refresh, settings.top_k)
     return Container(settings, graph, chunks, index, extractor, llm, ingestion, communities, engine)

@@ -5,7 +5,7 @@ from __future__ import annotations
 from functools import lru_cache
 from typing import Literal
 
-from pydantic import SecretStr
+from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 Effort = Literal["low", "medium", "high", "xhigh", "max"]
@@ -37,12 +37,22 @@ class Settings(BaseSettings):
     questions_path: str = "evals/questions.jsonl"
     chunk_words: int = 120
     top_k: int = 4
-    embedding_dim: int = 512
+    # "hashing" needs no download but only matches shared words; "fastembed" is a local model
+    # (the `embeddings` extra). The local reranker reads the best passages again, also on the CPU.
+    embedding_provider: Literal["hashing", "fastembed"] = "hashing"
+    embedding_model: str = "BAAI/bge-small-en-v1.5"
+    embedding_dim: int = 512  # hashing only
+    reranker: Literal["none", "local"] = "none"
+    rerank_model: str = "Xenova/ms-marco-MiniLM-L-6-v2"
+    rerank_candidates: int = 20
+    extraction_workers: int = Field(default=4, ge=1)  # model calls at the same time per document
+    max_upload_mb: int = 25
+    max_chunks_per_document: int = 500  # one extraction call each
     community_seed: int = 42
 
     # API
     api_key: SecretStr = SecretStr("")  # empty = auth disabled (dev only)
-    load_corpus_on_startup: bool = True
+    load_corpus_on_startup: bool = True  # only into an empty graph
 
     # Cost model (USD per million tokens) used to price usage in eval reports. Defaults are
     # assumptions for illustration; set them to your contract prices.

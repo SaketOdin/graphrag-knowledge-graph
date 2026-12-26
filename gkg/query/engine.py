@@ -85,7 +85,7 @@ class QueryEngine:
         for cid in dict.fromkeys(ids):
             c = self.chunks.get(cid)
             if c is not None:
-                out.append(Citation(chunk_id=c.id, doc_id=c.doc_id, quote=c.text[:160]))
+                out.append(Citation(chunk_id=c.id, doc_id=c.doc_id, quote=c.text[:160], location=c.location))
         return out
 
     def _finish(self, question: str, draft: Draft, lex: Lexicon, plan: QueryPlan, mode: str) -> Answer:

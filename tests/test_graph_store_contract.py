@@ -11,7 +11,7 @@ from collections.abc import Iterator
 import pytest
 
 from gkg.adapters.memory_graph import NetworkXGraphStore
-from gkg.domain import Edge, Node
+from gkg.domain import Chunk, DocumentInfo, Edge, Node
 from gkg.ports import GraphStore
 from tests.conftest import neo4j_params
 
@@ -94,6 +94,36 @@ def test_delete_node_and_edge(store: GraphStore) -> None:
     store.delete_node("ledger")
     assert store.get_node("ledger") is None
     assert store.edges_of("team", "out") == []
+
+
+def test_documents_and_chunks_round_trip(store: GraphStore) -> None:
+    info = DocumentInfo(id="d1", title="One", source="one.pdf", content_hash="h", embedder="e", chunks=2)
+    chunks = [Chunk(id=f"d1#{i}", doc_id="d1", index=i, text=f"text {i}", title="One", location=f"page {i + 1}")
+              for i in range(2)]
+    store.put_document(info, chunks, [[0.5, 0.25], [1.0, 0.0]])
+    assert store.get_document("d1") == info and store.documents() == [info]
+    assert store.stored_chunks() == list(zip(chunks, [[0.5, 0.25], [1.0, 0.0]], strict=True))
+    store.put_document(info.model_copy(update={"version": 2}), chunks[:1], [[0.0, 1.0]])
+    assert [d.version for d in store.documents()] == [2] and len(store.stored_chunks()) == 1
+    store.delete_document("d1")
+    assert store.get_document("d1") is None and store.stored_chunks() == []
+
+
+def test_transaction_keeps_all_or_nothing(store: GraphStore) -> None:
+    _seed(store)
+    before = store.version()
+    with pytest.raises(RuntimeError, match="crash"), store.transaction():
+        assert store.bump_version() == before + 1
+        store.remove_provenance("d1")
+        store.put_document(DocumentInfo(id="d1", title="x"), [], [])
+        assert store.get_node("ledger") is None  # a transaction sees its own changes
+        raise RuntimeError("crash")
+    assert store.get_node("ledger") is not None and len(store.edges()) == 3
+    assert store.version() == before and store.documents() == []
+    with store.transaction():
+        store.bump_version()
+        store.delete_node("ledger")
+    assert store.get_node("ledger") is None and store.version() == before + 1
 
 
 def test_rejects_non_schema_relation_or_label() -> None:

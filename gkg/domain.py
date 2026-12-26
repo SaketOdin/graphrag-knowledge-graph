@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from typing import Literal
 
 from pydantic import BaseModel, Field, computed_field
@@ -11,11 +12,31 @@ from gkg.schema import Direction, EntityType, RelationType
 Month = str  # "YYYY-MM"
 
 
+class TextSection(BaseModel):
+    text: str
+    location: str = ""  # where in the file, e.g. "page 3"; shown in citations
+
+
 class Document(BaseModel):
-    id: str
+    id: str = Field(min_length=1, max_length=200, pattern=r"^[^#/\\\x00]+$")  # "#" separates the chunk number
     title: str
     text: str
     date: str | None = None
+    source: str = ""  # filename, for uploads
+    sections: list[TextSection] = Field(default_factory=list)  # empty: chunk ``text`` as a whole
+
+
+class DocumentInfo(BaseModel):
+    """What is stored about a document besides its chunks and its part of the graph."""
+
+    id: str
+    title: str
+    source: str = ""
+    content_hash: str = Field(default="", exclude=True)
+    embedder: str = Field(default="", exclude=True)  # which model made the stored vectors
+    version: int = 1
+    chunks: int = 0
+    updated_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
 
 
 class Chunk(BaseModel):
@@ -24,6 +45,7 @@ class Chunk(BaseModel):
     index: int
     text: str
     title: str = ""
+    location: str = ""
 
 
 # ---------------------------------------------------------------- extraction output (per chunk)
@@ -192,6 +214,7 @@ class Citation(BaseModel):
     chunk_id: str
     doc_id: str
     quote: str = ""
+    location: str = ""
 
 
 class Usage(BaseModel):

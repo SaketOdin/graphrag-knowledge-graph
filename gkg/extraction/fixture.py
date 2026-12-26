@@ -19,6 +19,7 @@ from pathlib import Path
 from gkg.domain import Chunk, ExtractedEntity, ExtractedRelation, ExtractionResult, Usage
 from gkg.extraction.annotations import DocAnnotation, parse_annotations
 from gkg.llm import prompts
+from gkg.ports import Extractor
 from gkg.schema import EXTRACTION_SCHEMA, is_valid_triple
 from gkg.text import contains_phrase, estimate_tokens, sentences
 
@@ -37,17 +38,20 @@ def _estimated_usage(chunk: Chunk, result: ExtractionResult) -> Usage:
 class FixtureExtractor:
     name = "fixture"
 
-    def __init__(self, annotations: dict[str, DocAnnotation]) -> None:
+    def __init__(self, annotations: dict[str, DocAnnotation], fallback: Extractor | None = None) -> None:
         self._ann = annotations
+        self._fallback = fallback  # for documents that have no annotations, such as uploads
         self.calls = 0
 
     @classmethod
-    def from_file(cls, path: Path) -> FixtureExtractor:
-        return cls(parse_annotations(path))
+    def from_file(cls, path: Path, fallback: Extractor | None = None) -> FixtureExtractor:
+        return cls(parse_annotations(path), fallback)
 
     def extract(self, chunk: Chunk) -> tuple[ExtractionResult, Usage]:
         self.calls += 1
         ann = self._ann.get(chunk.doc_id)
+        if ann is None and self._fallback is not None:
+            return self._fallback.extract(chunk)
         result = ExtractionResult()
         if ann is not None:
             flat = " ".join(chunk.text.split())

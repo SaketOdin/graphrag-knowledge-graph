@@ -12,8 +12,14 @@ import math
 import threading
 from collections import Counter
 
+import structlog
+
 from gkg.domain import Chunk
+from gkg.observability import RERANK_FAILURES
+from gkg.ports import Embedder, Reranker
 from gkg.text import content_tokens
+
+log = structlog.get_logger(__name__)
 
 
 def _normalize(vec: list[float]) -> list[float]:
@@ -26,6 +32,7 @@ class HashingEmbedder:
 
     def __init__(self, dim: int = 512) -> None:
         self.dim = dim
+        self.name = f"hashing-{dim}"
 
     def _one(self, text: str) -> list[float]:
         toks = content_tokens(text)
@@ -39,29 +46,39 @@ class HashingEmbedder:
     def embed(self, texts: list[str]) -> list[list[float]]:
         return [self._one(t) for t in texts]
 
+    def embed_query(self, text: str) -> list[float]:
+        return self._one(text)
+
 
 class MemoryChunkStore:
     def __init__(self) -> None:
         self._chunks: dict[str, Chunk] = {}
 
     def put(self, chunks: list[Chunk]) -> None:
-        for c in chunks:
-            self._chunks[c.id] = c
+        self._chunks = self._chunks | {c.id: c for c in chunks}
+
+    def replace_all(self, chunks: list[Chunk]) -> None:
+        self._chunks = {c.id: c for c in chunks}
 
     def get(self, chunk_id: str) -> Chunk | None:
         return self._chunks.get(chunk_id)
 
     def delete_doc(self, doc_id: str) -> None:
-        for cid in [c for c, ch in self._chunks.items() if ch.doc_id == doc_id]:
-            del self._chunks[cid]
+        self._chunks = {k: c for k, c in self._chunks.items() if c.doc_id != doc_id}
 
     def all(self) -> list[Chunk]:
         return list(self._chunks.values())
 
 
 class HybridVectorIndex:
-    def __init__(self, embedder: HashingEmbedder, rrf_k: int = 60, k1: float = 1.2, b: float = 0.75) -> None:
+    """Kept in memory for speed; the vectors are also stored with the graph, so it can be
+    filled again without computing them."""
+
+    def __init__(self, embedder: Embedder, rrf_k: int = 60, k1: float = 1.2, b: float = 0.75,
+                 reranker: Reranker | None = None, candidates: int = 20) -> None:
         self._emb = embedder
+        self.embedder_name = embedder.name
+        self._reranker, self._candidates = reranker, candidates
         self._rrf_k = rrf_k
         self._k1, self._b = k1, b
         self._chunks: dict[str, Chunk] = {}
@@ -69,13 +86,23 @@ class HybridVectorIndex:
         self._tf: dict[str, Counter[str]] = {}
         self._lock = threading.Lock()
 
-    def upsert(self, chunks: list[Chunk]) -> None:
-        vecs = self._emb.embed([f"{c.title}\n{c.text}" for c in chunks])
+    def embed(self, chunks: list[Chunk]) -> list[list[float]]:
+        return self._emb.embed([f"{c.title}\n{c.text}" for c in chunks])
+
+    def replace_all(self, chunks: list[Chunk], vectors: list[list[float]]) -> None:
         with self._lock:
-            for c, v in zip(chunks, vecs, strict=True):
-                self._chunks[c.id] = c
-                self._vecs[c.id] = v
-                self._tf[c.id] = Counter(content_tokens(f"{c.title} {c.text}"))
+            self._chunks, self._vecs, self._tf = {}, {}, {}
+            self._put(chunks, vectors)
+
+    def put(self, chunks: list[Chunk], vectors: list[list[float]]) -> None:
+        with self._lock:
+            self._put(chunks, vectors)
+
+    def _put(self, chunks: list[Chunk], vectors: list[list[float]]) -> None:
+        for c, v in zip(chunks, vectors, strict=True):
+            self._chunks[c.id] = c
+            self._vecs[c.id] = v
+            self._tf[c.id] = Counter(content_tokens(f"{c.title} {c.text}"))
 
     def delete_doc(self, doc_id: str) -> None:
         with self._lock:
@@ -103,7 +130,24 @@ class HybridVectorIndex:
     def search(self, query: str, k: int) -> list[tuple[Chunk, float]]:
         if not self._chunks:
             return []
-        qv = self._emb.embed([query])[0]
+        qv = self._emb.embed_query(query)
+        with self._lock:
+            hits = self._fused(query, qv, max(k, self._candidates) if self._reranker else k)
+        return self._rerank(query, hits)[:k]
+
+    def _rerank(self, query: str, hits: list[tuple[Chunk, float]]) -> list[tuple[Chunk, float]]:
+        if self._reranker is None or len(hits) < 2:
+            return hits
+        try:
+            scores = self._reranker.score(query, [f"{c.title}\n{c.text}" for c, _ in hits])
+        except Exception as exc:  # the search order is still a good answer
+            RERANK_FAILURES.inc()
+            log.warning("rerank_failed", error=repr(exc))
+            return hits
+        order = sorted(range(len(hits)), key=lambda i: scores[i], reverse=True)
+        return [(hits[i][0], round(1.0 / rank, 6)) for rank, i in enumerate(order, start=1)]
+
+    def _fused(self, query: str, qv: list[float], k: int) -> list[tuple[Chunk, float]]:
         dense = {cid: sum(a * b for a, b in zip(qv, v, strict=True)) for cid, v in self._vecs.items()}
         sparse = self._bm25(query)
         fused: dict[str, float] = {}

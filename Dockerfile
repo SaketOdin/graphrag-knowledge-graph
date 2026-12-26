@@ -5,11 +5,13 @@ WORKDIR /build
 ENV PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1
 COPY pyproject.toml README.md ./
 COPY gkg ./gkg
-RUN pip wheel --wheel-dir /wheels .
+# Add the local embedding and reranking models: --build-arg EXTRAS="[embeddings]"
+ARG EXTRAS=""
+RUN pip wheel --wheel-dir /wheels ".${EXTRAS}"
 
 # ---- runtime stage ----
 FROM python:3.12-slim AS runtime
-ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 PIP_NO_CACHE_DIR=1
+ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 PIP_NO_CACHE_DIR=1 FASTEMBED_CACHE_PATH=/tmp/fastembed
 RUN useradd --create-home --uid 10001 app
 WORKDIR /srv
 COPY --from=builder /wheels /wheels

@@ -2,6 +2,7 @@
 
     python -m evals.run_eval                       # offline: fixture extraction + scripted fake LLM, gated
     python -m evals.run_eval --extractor rules     # ablation: weaker, rule-based extraction (no gate)
+    python -m evals.run_eval --search              # search alone, with the real local models (no gate)
     python -m evals.run_eval --live                # real Claude for extraction and answering (costs money)
 
 Offline numbers measure the pipeline (retrieval, resolution, linking, traversal, citations) with
@@ -73,6 +74,28 @@ def extraction_quality(extractor: Extractor, docs_dir: Path, ann_path: Path) -> 
     return {"entities": prf(ent_pred, ent_gold), "relations": prf(rel_pred, rel_gold)}
 
 
+def compare_search(questions: list[dict[str, Any]]) -> None:
+    """How often the four passages a question gets contain a document that supports the answer."""
+    asked = [q for q in questions if q.get("support_docs")]
+    print(f"Search alone, {len(asked)} questions that have supporting documents")
+    print("| embeddings | reranker | first passage is right | any of 4 is right | share of support docs in 4 |")
+    print("|---|---|---|---|---|")
+    for embedder, reranker in (("hashing", "none"), ("hashing", "local"), ("fastembed", "none"),
+                               ("fastembed", "local")):
+        c = build_container(Settings(env="test", llm_provider="fake", extractor="fixture", graph_backend="memory",
+                                     embedding_provider=embedder, reranker=reranker))  # type: ignore[arg-type]
+        c.load_bundled_corpus()
+        first = found = share = 0.0
+        for q in asked:
+            docs = [chunk.doc_id for chunk, _ in c.index.search(q["question"], 4)]
+            gold = set(q["support_docs"])
+            first += docs[0] in gold
+            found += bool(gold & set(docs))
+            share += len(gold & set(docs)) / len(gold)
+        n = len(asked)
+        print(f"| {embedder} | {reranker} | {first / n:.2f} | {found / n:.2f} | {share / n:.2f} |")
+
+
 def _get(d: dict[str, Any], dotted: str) -> Any:
     cur: Any = d
     for part in dotted.split("."):
@@ -86,12 +109,18 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--live", action="store_true", help="real Claude calls (needs credentials)")
     ap.add_argument("--out", default=None)
     ap.add_argument("--no-gate", action="store_true")
+    ap.add_argument("--search", action="store_true", help="compare embeddings and reranking (needs [embeddings])")
     args = ap.parse_args(argv)
     quiet_logging()
+    if args.search:
+        path = resolve_path(Settings().questions_path)
+        compare_search([json.loads(x) for x in path.read_text(encoding="utf-8").splitlines() if x.strip()])
+        return 0
 
     extractor_name = args.extractor or ("claude" if args.live else "fixture")
     settings = Settings(env="test", llm_provider="claude" if args.live else "fake",
-                        extractor=extractor_name, graph_backend="memory")  # type: ignore[arg-type]
+                        extractor=extractor_name, graph_backend="memory",  # type: ignore[arg-type]
+                        embedding_provider="hashing", reranker="none")
     c = build_container(settings)
     t0 = time.perf_counter()
     ingest = c.load_bundled_corpus()
