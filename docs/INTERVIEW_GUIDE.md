@@ -58,7 +58,7 @@ version, map-reduce at query time. There is only one global question in the eval
 signal.
 
 **What would you do next?** Run the live eval. Add an LLM adjudicator for borderline resolution
-pairs. Store chunks and vectors in Neo4j so there's one datastore. Push templates down to single
+pairs. Search inside Neo4j's vector index instead of in memory. Push templates down to single
 Cypher queries. Add more global questions with rubric grading.
 
 **What happens if extraction fails half-way through a document, or two servers write at once?**
