@@ -25,6 +25,8 @@ class _Lazy:
                     raise RuntimeError(
                         "fastembed is not installed: pip install '.[embeddings]', or set "
                         "GKG_EMBEDDING_PROVIDER=hashing and GKG_RERANKER=none") from exc
+                except ValueError as exc:  # a failed download is not the document's fault
+                    raise RuntimeError(f"the model {self.name} could not be loaded: {exc}") from exc
         return self._model
 
 

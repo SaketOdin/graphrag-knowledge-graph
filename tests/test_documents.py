@@ -219,3 +219,14 @@ def test_reranker_order_and_failure() -> None:
         index.put(chunks, index.embed(chunks))
         orders.append([c.id for c, _ in index.search("legal team", 5)])
     assert orders[1] == orders[0][::-1] and orders[2] == orders[0]
+
+
+def test_a_model_that_cannot_be_loaded_is_not_blamed_on_the_document() -> None:
+    from gkg.adapters.local_models import FastEmbedder
+
+    class Offline(FastEmbedder):
+        def _build(self) -> object:
+            raise ValueError("Could not load model from any source")
+
+    with pytest.raises(RuntimeError, match="could not be loaded"):
+        Offline("some-model").embed(["text"])
