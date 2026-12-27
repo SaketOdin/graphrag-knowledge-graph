@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 from gkg.adapters.memory_graph import NetworkXGraphStore
 from gkg.api import create_app
 from gkg.container import build_container
+from tests import files
 from tests.conftest import make_settings
 
 KEY = "-".join(["test", "key"])  # built at runtime; not a real secret
@@ -61,3 +62,43 @@ def test_ingest_and_delete_document(client: TestClient) -> None:
 
 def test_ui_served(client: TestClient) -> None:
     assert "cytoscape" in client.get("/").text
+
+
+def test_upload_ask_list_and_delete(client: TestClient) -> None:
+    pdf = files.pdf("Welcome.", "Ana Silva leads the Legal Department.")
+    r = client.post("/v1/documents/upload", files={"file": ("legal.pdf", pdf)})
+    assert r.status_code == 201, r.text
+    body = r.json()
+    assert body["status"] == "created" and body["entities_and_facts"] == {"entities": 2, "facts": 1}
+    again = client.post("/v1/documents/upload", files={"file": ("legal.pdf", pdf)}).json()
+    assert again["status"] == "unchanged"
+    answer = client.post("/v1/ask", json={"question": "Who leads the Legal Department?"}).json()["answer"]
+    assert answer["entity_ids"] == ["ana-silva"] and answer["citations"][0]["location"] == "page 2"
+    listed = {d["id"]: d for d in client.get("/v1/documents").json()}
+    assert len(listed) == 48 and listed["legal.pdf"]["version"] == 1 and "content_hash" not in listed["legal.pdf"]
+    assert client.delete("/v1/documents/legal.pdf").status_code == 200
+    after = client.post("/v1/ask", json={"question": "Who leads the Legal Department?"}).json()
+    assert after["answer"]["abstained"]
+
+
+def test_upload_errors(client: TestClient) -> None:
+    def send(name: str, data: bytes, **form: str) -> tuple[int, str]:
+        r = client.post("/v1/documents/upload", files={"file": (name, data)}, data=form)
+        return r.status_code, r.text
+
+    assert send("a.exe", b"MZ")[0] == 415
+    assert send("a.pdf", b"broken")[0] == 422
+    assert "no text" in send("scan.pdf", files.pdf(""))[1]
+    assert send("a.txt", b"x", doc_id="../a")[0] == 422
+    assert send("a b.txt", b"one")[0] == 201 and send("a-b.txt", b"two")[0] == 409
+    assert client.post("/v1/documents/upload", files={"file": ("a.txt", b"x")},
+                       headers={"X-API-Key": "wrong"}).status_code == 401
+    bad = {"documents": [{"id": "a#1", "title": "t", "text": "x"}]}
+    assert client.post("/v1/documents", json=bad).status_code == 422  # "#" separates chunk numbers
+
+
+def test_upload_size_limit() -> None:
+    settings = make_settings(max_upload_mb=1)
+    with TestClient(create_app(settings, build_container(settings, graph=NetworkXGraphStore()))) as tc:
+        big = tc.post("/v1/documents/upload", files={"file": ("a.txt", b"x" * (1024 * 1024 + 1))})
+        assert big.status_code == 413

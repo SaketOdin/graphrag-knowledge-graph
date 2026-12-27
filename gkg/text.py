@@ -6,9 +6,10 @@ import re
 import unicodedata
 from pathlib import Path
 
-from gkg.domain import Chunk, Document
+from gkg.domain import Chunk, Document, TextSection
 
 _WORD = re.compile(r"[a-z0-9]+")
+_FRONT_MATTER = re.compile(r"\A\s*---[ \t]*\r?\n(.*?)\r?\n---[ \t]*(?:\r?\n|\Z)", re.S)
 _SENT = re.compile(r"(?<=[.!?])\s+(?=[A-Z0-9])")
 STOPWORDS = frozenset(
     [
@@ -96,12 +97,12 @@ def contains_phrase(haystack: str, phrase: str) -> bool:
 
 def parse_document(doc_id: str, raw: str) -> Document:
     title, date, body = doc_id, None, raw
-    if raw.startswith("---"):
-        _, front, body = raw.split("---", 2)
-        for line in front.strip().splitlines():
+    if match := _FRONT_MATTER.match(raw):
+        body = raw[match.end():]
+        for line in match[1].splitlines():
             key, _, value = line.partition(":")
             value = value.strip().strip('"')
-            if key.strip() == "title":
+            if key.strip() == "title" and value:
                 title = value
             elif key.strip() == "date":
                 date = value
@@ -112,9 +113,31 @@ def load_corpus(path: Path) -> list[Document]:
     return [parse_document(p.stem, p.read_text(encoding="utf-8")) for p in sorted(path.glob("*.md"))]
 
 
+def _pieces(text: str, max_words: int) -> list[str]:
+    """Paragraphs; one far over the limit (a PDF page often has no blank lines) is cut between
+    sentences, or between words if a sentence itself is that long."""
+    out: list[str] = []
+    for para in re.split(r"\n\s*\n", text):
+        words = para.split()
+        if len(words) <= 2 * max_words:
+            out += [" ".join(words)] if words else []
+            continue
+        for sentence in _SENT.split(" ".join(words)):
+            w = sentence.split()
+            out += [" ".join(w[i : i + max_words]) for i in range(0, len(w), max_words)]
+    return out
+
+
 def chunk_document(doc: Document, max_words: int = 120) -> list[Chunk]:
-    """Paragraph-packing chunker: paragraphs are never split, so evidence quotes stay intact."""
-    paras = [" ".join(p.split()) for p in re.split(r"\n\s*\n", doc.text) if p.strip()]
+    """Paragraph-packing chunker: sentences stay whole, so evidence quotes stay intact. A chunk
+    never crosses a section, so its location is exact."""
+    sections = doc.sections or [TextSection(text=doc.text)]
+    packed = [(text, s.location) for s in sections for text in _pack(_pieces(s.text, max_words), max_words)]
+    return [Chunk(id=f"{doc.id}#{i}", doc_id=doc.id, index=i, text=text, title=doc.title, location=location)
+            for i, (text, location) in enumerate(packed)]
+
+
+def _pack(paras: list[str], max_words: int) -> list[str]:
     chunks: list[list[str]] = []
     current: list[str] = []
     words = 0
@@ -127,7 +150,4 @@ def chunk_document(doc: Document, max_words: int = 120) -> list[Chunk]:
         words += n
     if current:
         chunks.append(current)
-    return [
-        Chunk(id=f"{doc.id}#{i}", doc_id=doc.id, index=i, text="\n\n".join(c), title=doc.title)
-        for i, c in enumerate(chunks)
-    ]
+    return ["\n\n".join(c) for c in chunks]

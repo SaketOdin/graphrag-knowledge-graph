@@ -9,6 +9,8 @@
   #side { width: 340px; padding: 12px; border-right: 1px solid #ddd; overflow: auto; }
   #cy { flex: 1; }
   input, select, button { font: inherit; margin: 2px 0; width: 100%; box-sizing: border-box; }
+  #docs { padding-left: 18px; font-size: 13px; } #docs li { overflow-wrap: anywhere; margin-bottom: 6px; }
+  #docs button { width: auto; margin-left: 6px; }
   pre { white-space: pre-wrap; font-size: 12px; background: #f6f6f6; padding: 6px; }
 </style>
 </head>
@@ -24,6 +26,13 @@
   <label>Mode<select id="mode"><option>hybrid</option><option>graph</option><option>vector</option></select></label>
   <button onclick="ask()">Ask</button>
   <pre id="out"></pre>
+  <hr>
+  <label>Add a file (PDF, Word, Excel, PowerPoint, HTML, CSV, Markdown or text)
+    <input id="file" type="file" accept=".pdf,.docx,.xlsx,.pptx,.html,.htm,.csv,.json,.md,.markdown,.txt"></label>
+  <button id="upload" onclick="upload()">Upload</button>
+  <button onclick="documents()">Show documents</button>
+  <p id="docout" role="status"></p>
+  <ul id="docs"></ul>
 </div>
 <div id="cy"></div>
 <script>
@@ -62,9 +71,52 @@ async function ask() {
   if (!r.ok) { document.getElementById("out").textContent = JSON.stringify(j); return; }
   const a = j.answer;
   document.getElementById("out").textContent =
-    (a.abstained ? "(abstained) " : "") + a.text + "\n\ncitations: " + a.citations.map(c => c.chunk_id).join(", ") +
+    (a.abstained ? "(abstained) " : "") + a.text + "\n\ncitations: " + a.citations.map(c => c.chunk_id + (c.location ? ` (${c.location})` : "")).join(", ") +
     "\n\ncypher (equivalent):\n" + j.cypher;
   if (a.paths.length) draw([], a.paths, true);
+}
+const say = text => { document.getElementById("docout").textContent = text; };
+async function call(path, options) {
+  const k = document.getElementById("key").value;
+  const r = await fetch(path, {...options, headers: k ? {"X-API-Key": k} : {}});
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(typeof j.detail === "string" ? j.detail : `Error ${r.status}`);
+  return j;
+}
+async function documents() {
+  try {
+    const list = await call("/v1/documents");
+    document.getElementById("docs").replaceChildren(...list.map(d => {
+      const li = document.createElement("li");
+      li.textContent = `${d.title} (${d.id}, version ${d.version})`;
+      const b = document.createElement("button");
+      b.textContent = "Delete";
+      b.onclick = async () => {
+        if (!confirm(`Delete "${d.title}" and the facts only it states? This cannot be undone.`)) return;
+        try { await call("/v1/documents/" + encodeURIComponent(d.id), {method: "DELETE"}); say("Deleted."); await documents(); }
+        catch (e) { say(e.message); }
+      };
+      li.append(b);
+      return li;
+    }));
+  } catch (e) { say(e.message); }
+}
+async function upload() {
+  const file = document.getElementById("file").files[0];
+  if (!file) { say("Choose a file first."); return; }
+  const button = document.getElementById("upload");
+  button.disabled = true;
+  say("Reading the file and extracting facts...");
+  try {
+    const body = new FormData();
+    body.append("file", file);
+    const j = await call("/v1/documents/upload", {method: "POST", body});
+    const f = j.entities_and_facts;
+    say((j.status === "unchanged" ? "This file has not changed."
+      : `Version ${j.document.version} is ready: ${f.entities} mentions, ${f.facts} facts.`) + (j.warning ? " " + j.warning : ""));
+    await documents();
+  } catch (e) { say(e.message); }
+  button.disabled = false;
 }
 </script>
 </body>

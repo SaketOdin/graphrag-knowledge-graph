@@ -1,4 +1,4 @@
-.PHONY: install lint test eval eval-rules eval-live demo run up down
+.PHONY: install lint test eval eval-rules eval-search eval-live demo run up down
 
 install:
 	pip install -e ".[dev]"
@@ -14,6 +14,9 @@ eval:
 
 eval-rules:  ## ablation: weaker rule-based extraction
 	python -m evals.run_eval --extractor rules --out evals/results/rules.json
+
+eval-search:  ## search alone; downloads two small local models once
+	python -m evals.run_eval --search
 
 eval-live:  ## costs money: real Claude extraction + answering
 	python -m evals.run_eval --live --out evals/results/live.json

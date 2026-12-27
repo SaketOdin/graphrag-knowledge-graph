@@ -58,8 +58,15 @@ version, map-reduce at query time. There is only one global question in the eval
 signal.
 
 **What would you do next?** Run the live eval. Add an LLM adjudicator for borderline resolution
-pairs. Store chunks and vectors in Neo4j so there's one datastore. Push templates down to single
+pairs. Search inside Neo4j's vector index instead of in memory. Push templates down to single
 Cypher queries. Add more global questions with rubric grading.
+
+**What happens if extraction fails half-way through a document, or two servers write at once?**
+All model calls run before anything is written. Then one Neo4j transaction removes the old version,
+adds the new entities, facts, passages and vectors, and raises the stored version. A failure leaves
+the old version complete. Raising the version locks one node, so writers take turns; every process
+compares the version before answering and reloads if it changed. Tests run two processes against a
+real Neo4j and also stop one mid-write (`tests/test_documents.py`).
 
 ## Code tour (15 minutes)
 - `gkg/schema.py`: the ontology and the extraction JSON schema

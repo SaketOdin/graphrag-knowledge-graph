@@ -1,25 +1,36 @@
 """Ingestion: chunk -> extract (schema-validated) -> resolve -> merge into the graph, with
-provenance on every node and edge, and incremental re-ingestion by content hash."""
+provenance on every node and edge, and incremental re-ingestion by content hash.
+
+A document is read, extracted and embedded first. Only then is it written, in one transaction
+that replaces its old version, so a failure or a crash leaves the previous version in place.
+Several processes can share a store: they take turns writing, and each notices from the stored
+version when it has to load what another one changed."""
 
 from __future__ import annotations
 
 import hashlib
+import json
 import threading
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 
 import structlog
 
-from gkg.domain import Chunk, Document, Edge, ExtractionResult, Node, Usage
+from gkg.domain import Chunk, Document, DocumentInfo, Edge, ExtractionResult, Node, Usage
 from gkg.ingest.merge import merge_edge, merge_node, repoint
 from gkg.ingest.resolution import Decision, EntityResolver
 from gkg.names import slug
-from gkg.observability import DROPPED_RELATIONS, EXTRACTION_CALLS, GRAPH_WRITES
+from gkg.observability import DOCUMENTS, DROPPED_RELATIONS, EXTRACTION_CALLS, GRAPH_WRITES
 from gkg.ports import ChunkStore, Extractor, GraphStore, VectorIndex
 from gkg.schema import is_valid_triple
 from gkg.text import chunk_document
 
 log = structlog.get_logger(__name__)
+
+
+class ExtractionFailed(RuntimeError):
+    """The extractor (usually a model call) failed; trying again later may work."""
 
 
 @dataclass
@@ -44,6 +55,8 @@ class IngestReport:
     dropped: Counter[str] = field(default_factory=Counter)
     rules: Counter[str] = field(default_factory=Counter)
     usage: Usage = field(default_factory=Usage)
+    documents: list[tuple[DocumentInfo, str]] = field(default_factory=list)  # with its status
+    failed: dict[str, str] = field(default_factory=dict)  # document id -> reason
 
     def as_dict(self) -> dict[str, object]:
         return {
@@ -53,77 +66,179 @@ class IngestReport:
             "nodes_merged": self.nodes_merged, "edges_written": self.edges_written,
             "dropped_relations": dict(self.dropped), "resolution_rules": dict(self.rules),
             "usage": self.usage.model_dump(),
+            "documents": [d.model_dump(mode="json") | {"status": status} for d, status in self.documents],
+            "failed": self.failed,
         }
 
 
 class IngestionService:
     def __init__(self, graph: GraphStore, chunks: ChunkStore, index: VectorIndex, extractor: Extractor,
-                 resolver: EntityResolver | None = None, chunk_words: int = 120) -> None:
+                 resolver: EntityResolver | None = None, chunk_words: int = 120,
+                 workers: int = 4, max_chunks: int = 500) -> None:
         self.graph = graph
         self.chunks = chunks
         self.index = index
         self.extractor = extractor
         self.resolver = resolver or EntityResolver()
         self.chunk_words = chunk_words
-        self.doc_hashes: dict[str, str] = {}
+        self.workers, self.max_chunks = workers, max_chunks
+        self.documents: dict[str, DocumentInfo] = {}
         self.resolution_log: list[ResolutionRecord] = []
-        self.version = 0  # bumped on every graph change (community cache key)
+        self.version = -1  # the stored version this process has loaded; -1: load before use
         self._lock = threading.Lock()
-        self._loaded = False
+        self.refresh()
 
     # ------------------------------------------------------------------ public API
+    def refresh(self) -> int:
+        """Load what another process changed, if anything. Returns the version in use."""
+        # While this process is writing, questions go on with what is loaded.
+        if self._lock.acquire(blocking=False):
+            try:
+                if self.graph.version() != self.version:
+                    self._load()
+            finally:
+                self._lock.release()
+        return self.version
+
     def ingest(self, docs: list[Document]) -> IngestReport:
+        """One document that fails doesn't stop the others; see ``failed`` in the report."""
         report = IngestReport()
-        with self._lock:
-            if not self._loaded:
-                self.resolver.load(self.graph.nodes())
-                self._loaded = True
-            for doc in docs:
-                digest = hashlib.sha256(f"{doc.title}\n{doc.text}".encode()).hexdigest()
-                previous = self.doc_hashes.get(doc.id)
-                if previous == digest:
-                    report.docs_skipped += 1
-                    continue
-                if previous is not None:
-                    self._remove(doc.id)
-                    report.docs_replaced += 1
-                self._ingest_doc(doc, report)
-                self.doc_hashes[doc.id] = digest
-                report.docs_processed += 1
-            if report.docs_processed:
-                self.version += 1
-        log.info("ingest_done", **{k: v for k, v in report.as_dict().items() if k != "usage"})
+        for doc in docs:
+            try:
+                info, status = self.ingest_one(doc, report)
+            except (ValueError, ExtractionFailed) as exc:
+                DOCUMENTS.labels(status="failed").inc()
+                report.failed[doc.id] = str(exc)
+            else:
+                report.documents.append((info, status))
+        log.info("ingest_done", **{k: v for k, v in report.as_dict().items() if k not in ("usage", "documents")})
         return report
+
+    def ingest_one(self, doc: Document, report: IngestReport | None = None) -> tuple[DocumentInfo, str]:
+        """Returns the stored document and "created", "updated" or "unchanged"."""
+        report = report if report is not None else IngestReport()
+        digest = self._digest(doc)
+        current = self.graph.get_document(doc.id)
+        if current and current.content_hash == digest:
+            return self._unchanged(current, report)
+        chunks = chunk_document(doc, self.chunk_words)
+        if not chunks:
+            raise ValueError("no text found")
+        if len(chunks) > self.max_chunks:
+            raise ValueError(f"the document has {len(chunks)} passages; the limit is {self.max_chunks}")
+        extracted = self._extract(chunks, report)
+        vectors = self.index.embed(chunks)
+
+        with self._lock:
+            log_before = list(self.resolution_log)
+            try:
+                with self.graph.transaction():
+                    version = self.graph.bump_version()
+                    if version != self.version + 1:
+                        self._load()
+                    current = self.graph.get_document(doc.id)
+                    if current and current.content_hash == digest:  # another process was faster
+                        self.version = version
+                        return self._unchanged(current, report)
+                    self._forget(doc.id)
+                    doc_people: set[str] = set()
+                    for chunk, result in zip(chunks, extracted, strict=True):
+                        self._apply(chunk, result, doc_people, report)
+                    info = DocumentInfo(
+                        id=doc.id, title=doc.title, source=doc.source, content_hash=digest,
+                        embedder=self.index.embedder_name, chunks=len(chunks),
+                        version=current.version + 1 if current else 1)
+                    self.graph.put_document(info, chunks, vectors)
+            except BaseException:
+                self.version = -1  # nothing was stored; load again before the next use
+                self.resolution_log = log_before
+                raise
+            self.chunks.delete_doc(doc.id)
+            self.chunks.put(chunks)
+            self.index.delete_doc(doc.id)
+            self.index.put(chunks, vectors)
+            self.documents[doc.id] = info
+            self.version = version
+        status = "updated" if current else "created"
+        DOCUMENTS.labels(status=status).inc()
+        report.docs_processed += 1
+        report.docs_replaced += current is not None
+        report.chunks += len(chunks)
+        return info, status
 
     def delete(self, doc_id: str) -> bool:
         with self._lock:
-            if doc_id not in self.doc_hashes:
+            if self.graph.get_document(doc_id) is None:
                 return False
-            self._remove(doc_id)
-            del self.doc_hashes[doc_id]
-            self.version += 1
+            try:
+                with self.graph.transaction():
+                    version = self.graph.bump_version()
+                    if version != self.version + 1:
+                        self._load()
+                    self._forget(doc_id)
+                    self.graph.delete_document(doc_id)
+            except BaseException:
+                self.version = -1
+                raise
+            self.chunks.delete_doc(doc_id)
+            self.index.delete_doc(doc_id)
+            self.documents.pop(doc_id, None)
+            self.version = version
             return True
 
     # ------------------------------------------------------------------ internals
-    def _remove(self, doc_id: str) -> None:
+    def _digest(self, doc: Document) -> str:
+        """Covers the extractor too: switching from the offline rules to Claude reads the
+        documents again the next time they are sent."""
+        parts = [doc.title, doc.text, doc.date, [[s.text, s.location] for s in doc.sections],
+                 self.extractor.name, self.chunk_words]
+        return hashlib.sha256(json.dumps(parts).encode()).hexdigest()
+
+    @staticmethod
+    def _unchanged(info: DocumentInfo, report: IngestReport) -> tuple[DocumentInfo, str]:
+        DOCUMENTS.labels(status="unchanged").inc()
+        report.docs_skipped += 1
+        return info, "unchanged"
+
+    def _load(self) -> None:
+        version = self.graph.version()  # first: a change after this line loads again next time
+        self.documents = {d.id: d for d in self.graph.documents()}
+        rows = self.graph.stored_chunks()
+        chunks = [c for c, _ in rows]
+        vectors = [v for _, v in rows]
+        stale = [i for i, c in enumerate(chunks)
+                 if c.doc_id not in self.documents
+                 or self.documents[c.doc_id].embedder != self.index.embedder_name]
+        if stale:  # the embedding model was changed: old vectors can't be compared with new ones
+            log.warning("embedding_again", chunks=len(stale), model=self.index.embedder_name)
+            for i, vector in zip(stale, self.index.embed([chunks[i] for i in stale]), strict=True):
+                vectors[i] = vector
+        self.chunks.replace_all(chunks)
+        self.index.replace_all(chunks, vectors)
+        self.resolver.load(self.graph.nodes())
+        self.version = version
+
+    def _extract(self, chunks: list[Chunk], report: IngestReport) -> list[ExtractionResult]:
+        """A model call per chunk, a few at a time."""
+        pool = ThreadPoolExecutor(max_workers=self.workers)
+        try:
+            results = []
+            for result, usage in pool.map(self.extractor.extract, chunks):
+                EXTRACTION_CALLS.labels(extractor=self.extractor.name).inc()
+                report.extraction_calls += 1
+                report.usage.add(usage)
+                results.append(result)
+            return results
+        except Exception as exc:
+            log.exception("extraction_failed", doc_id=chunks[0].doc_id)
+            raise ExtractionFailed(f"extraction failed ({type(exc).__name__})") from exc
+        finally:
+            pool.shutdown(wait=True, cancel_futures=True)
+
+    def _forget(self, doc_id: str) -> None:
         self.graph.remove_provenance(doc_id)
-        self.chunks.delete_doc(doc_id)
-        self.index.delete_doc(doc_id)
         self.resolution_log = [r for r in self.resolution_log if r.doc_id != doc_id]
         self.resolver.load(self.graph.nodes())
-
-    def _ingest_doc(self, doc: Document, report: IngestReport) -> None:
-        chunks = chunk_document(doc, self.chunk_words)
-        self.chunks.put(chunks)
-        self.index.upsert(chunks)
-        report.chunks += len(chunks)
-        doc_people: set[str] = set()
-        for chunk in chunks:
-            result, usage = self.extractor.extract(chunk)
-            EXTRACTION_CALLS.labels(extractor=self.extractor.name).inc()
-            report.extraction_calls += 1
-            report.usage.add(usage)
-            self._apply(chunk, result, doc_people, report)
 
     def _new_id(self, name: str, etype: str) -> str:
         base = slug(name)

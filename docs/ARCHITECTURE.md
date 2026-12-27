@@ -49,15 +49,13 @@ sequenceDiagram
     participant G as GraphStore
     participant V as VectorIndex
     D->>P: ingest(docs)
-    P->>P: sha256(title+text); skip if unchanged
-    alt changed document
-        P->>G: remove_provenance(doc_id)  (drop its assertions, prune orphans)
-        P->>V: delete_doc(doc_id)
-    end
+    P->>P: hash (text, extractor, chunk size); skip if unchanged
     P->>P: chunk (paragraph packing, ~120 words)
-    P->>V: upsert(chunks)
+    P->>X: extract every chunk (a few at a time) -> entities, relations (schema enums)
+    P->>V: embed(chunks)
+    P->>G: begin transaction, bump version (other writers wait here)
+    P->>G: remove_provenance(doc_id)  (drop the old version's assertions, prune orphans)
     loop each chunk
-        P->>X: extract(chunk) -> entities, relations (schema enums)
         loop entities (full names first)
             P->>R: resolve(mention, type, aliases, doc_people)
             R-->>P: existing node(s) + rule, or "new"
@@ -68,8 +66,17 @@ sequenceDiagram
             P->>G: put_edge (assertion = chunk_id, evidence, valid_from, valid_to)
         end
     end
-    P->>P: version += 1 (invalidates lexicon + community cache)
+    P->>G: put_document(info, chunks, vectors), commit
+    P->>V: replace the document's chunks (version invalidates lexicon + community cache)
 ```
+
+Everything slow or likely to fail happens before the transaction. If extraction fails, or the
+process stops half-way, the old version stays complete.
+
+**Several processes.** The stored version goes up with every change. Before answering, a process
+compares it with the version it has loaded and loads the documents again if they differ. A writer
+raises the version first; in Neo4j that locks one node, so writers take turns and none resolves
+entities against an outdated graph.
 
 ### Provenance and time
 
@@ -132,9 +139,14 @@ tested against real SDK response types (`BetaMessage`).
 (:Entity:Person {id, name, type, aliases[], chunk_ids[]})
 -[:REPORTS_TO {chunk_ids[], evidence[], froms[], tos[]}]->
 (:Entity:Person ...)
+
+(:Document {id, title, source, version, content_hash, ...})-[:HAS_CHUNK]->
+(:Chunk {id, text, location, embedding[], ...})
+
+(:GraphState {version})
 ```
 
-A unique constraint on `Entity.id` is created at start-up. All values are query parameters; labels
+Unique constraints on the ids are created at start-up. All values are query parameters; labels
 and relationship types come only from the schema allowlist. The integration suite
 (`tests/test_graph_store_contract.py`, `tests/test_integration_neo4j.py`) runs the same contract
 against networkx and Neo4j, and checks that Neo4j ends up with exactly the same nodes and edges as
@@ -148,10 +160,9 @@ structlog (JSON in prod) and Prometheus at `/metrics`: `gkg_questions_total{mode
 
 ## Known limitations
 
-- The document-hash registry is in memory. After a restart against Neo4j, re-ingesting is safe
-  (provenance is replaced, not duplicated) but every document is re-extracted.
-- Chunks and the vector index are in memory. A production deployment would put them in pgvector
-  (as in the sibling repos) or in Neo4j's vector index.
+- Passages and vectors are stored in Neo4j but searched in memory by each process, which loads all of
+  them after another process changed something. For very large collections, search in Neo4j's
+  vector index instead.
 - Each hop of a template is one `edges_of` round trip. That's fine at this scale; for large graphs,
   push the whole template down as one Cypher query.
 - One interval per (source, relation, target): someone who leaves a team and later rejoins it can't

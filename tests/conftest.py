@@ -17,7 +17,8 @@ quiet_logging()
 
 def make_settings(**overrides: object) -> Settings:
     base: dict[str, object] = {"env": "test", "llm_provider": "fake", "extractor": "fixture",
-                               "graph_backend": "memory", "load_corpus_on_startup": False}
+                               "graph_backend": "memory", "embedding_provider": "hashing",
+                               "reranker": "none", "load_corpus_on_startup": False}
     base.update(overrides)
     return Settings(**base)  # type: ignore[arg-type]
 
