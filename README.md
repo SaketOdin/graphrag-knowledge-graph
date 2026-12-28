@@ -10,6 +10,60 @@ on the same 40 questions, including the ones where the graph loses.
 
 ![CI](https://github.com/SaketOdin/graphrag-knowledge-graph/actions/workflows/ci.yml/badge.svg)
 
+## Contents
+
+- [The problem](#the-problem)
+- [The solution](#the-solution)
+- [How this relates to my other RAG repos](#how-this-relates-to-my-other-rag-repos)
+- [Architecture](#architecture)
+- [High-level design](#high-level-design)
+- [Low-level design](#low-level-design)
+- [Design decisions](#design-decisions)
+- [Quick start](#quick-start)
+- [Results (offline, measured)](#results-offline-measured)
+- [What's implemented](#whats-implemented)
+- [Claude API usage](#claude-api-usage)
+- [Project layout](#project-layout)
+- [Configuration](#configuration)
+- [Run in a dev container](#run-in-a-dev-container)
+- [Limitations](#limitations)
+- [Glossary](#glossary)
+- [License](#license)
+
+## The problem
+
+Vector search finds passages that *sound like* the question. Some questions need facts that are spread over several documents:
+
+- "Which team owns the product that Project X depends on?" No single passage says this.
+- "Who led it before March?" needs time, not similarity.
+- "How many projects does this policy govern?" needs counting, not the best few passages.
+
+A knowledge graph can answer these, but it costs more to build and can be wrong in new ways. Most articles show only the wins. This project asks the practical question: **when is the graph worth it, and when is plain search better?**
+
+## The solution
+
+Build both, over the same documents, and compare them on the same 40 questions.
+
+1. Documents are split, and Claude extracts entities and relations in a **fixed schema**, each with a quote as proof.
+2. Names that mean the same thing are joined ("Payments Team" and "Payments").
+3. Facts are stored in a graph with their dates and the passage they came from.
+4. A question is answered in one of three modes: `vector`, `graph` or `hybrid`.
+5. An evaluation reports accuracy by question type, **including where the graph loses**.
+
+For graph questions the model only picks a template and fills in values. It never writes a database query.
+
+## How this relates to my other RAG repos
+
+[`enterprise-rag-platform`](https://github.com/SaketOdin/enterprise-rag-platform) is a fixed
+retrieve-rerank-generate pipeline, and
+[`agentic-rag-assistant`](https://github.com/SaketOdin/agentic-rag-assistant) is an agent that
+plans its own vector, web and API tool calls. Both retrieve **chunks**. This repo adds a typed,
+resolved, time-aware **graph** next to the chunks and measures the trade-off. The vector baseline
+here uses the same retrieval recipe as those repos (dense + BM25 fused with RRF), so the comparison
+isn't against a strawman retriever.
+
+## Architecture
+
 ```mermaid
 flowchart LR
     D[Documents] --> CH[Chunker] --> X[Claude extraction<br/>typed schema, evidence quotes]
@@ -30,15 +84,170 @@ flowchart LR
     H --> A[Answer + path and chunk citations]
 ```
 
-## How this relates to my other RAG repos
+## High-level design
 
-[`enterprise-rag-platform`](https://github.com/SaketOdin/enterprise-rag-platform) is a fixed
-retrieve-rerank-generate pipeline, and
-[`agentic-rag-assistant`](https://github.com/SaketOdin/agentic-rag-assistant) is an agent that
-plans its own vector, web and API tool calls. Both retrieve **chunks**. This repo adds a typed,
-resolved, time-aware **graph** next to the chunks and measures the trade-off. The vector baseline
-here uses the same retrieval recipe as those repos (dense + BM25 fused with RRF), so the comparison
-isn't against a strawman retriever.
+### Main parts
+
+| Part | What it is responsible for | Code |
+|---|---|---|
+| **Documents** | PDF, Word, Excel, PowerPoint and more. | [`read_document`](gkg/ingest/files.py) |
+| **Ingestion** | Splits text, finds facts and adds them to the graph. | [`IngestionService`](gkg/ingest/pipeline.py) |
+| **Extractor** | Claude returns things and links in a fixed shape. | [`ClaudeExtractor`](gkg/llm/claude.py) |
+| **Name matching** | Decides whether two names mean the same thing. | [`EntityResolver`](gkg/ingest/resolution.py) |
+| **Graph store** | Keeps the map, the documents and their passages. | [`Neo4jGraphStore`](gkg/adapters/neo4j_graph.py) |
+| **Query engine** | Runs text, graph or combined mode. | [`QueryEngine`](gkg/query/engine.py) |
+| **Plan checker** | Refuses any plan that is not on the allowed list. | [`validate_plan`](gkg/query/planner.py) |
+| **Text search** | Finds passages without the graph. | [`HybridVectorIndex`](gkg/adapters/vector.py) |
+| **API or CLI** | Takes the question and returns answer and sources. | [`create_app`](gkg/api.py) |
+
+### Layers
+
+| Layer | Purpose | Where |
+|---|---|---|
+| Entry points | Web service and command line | [`api.py`](gkg/api.py) [`main.py`](gkg/main.py) [`cli.py`](gkg/cli.py) [`static`](gkg/static) |
+| Building the graph | Reading files, matching and merging | [`ingest`](gkg/ingest) [`extraction`](gkg/extraction) [`schema.py`](gkg/schema.py) [`names.py`](gkg/names.py) [`text.py`](gkg/text.py) |
+| Answering | Plans, templates and summaries | [`gkg/query`](gkg/query) |
+| Model adapters | Claude and an offline stand-in | [`gkg/llm`](gkg/llm) |
+| Storage | Graph and text search | [`gkg/adapters`](gkg/adapters) |
+| Shared basics | Data shapes, settings and wiring | [`domain.py`](gkg/domain.py) [`ports.py`](gkg/ports.py) [`config.py`](gkg/config.py) [`container.py`](gkg/container.py) [`observability.py`](gkg/observability.py) |
+| Evaluation and setup | The comparison, and a start-up helper | [`evals`](evals), [`.devcontainer`](.devcontainer) |
+
+### Tech stack
+
+| Technology | Used for |
+|---|---|
+| Python + FastAPI | The web service |
+| Claude | Pulls facts out of text and plans how to answer |
+| Neo4j | A database made for graphs. It also keeps the documents and passages |
+| networkx | The same graph in memory, for tests and demos |
+| BM25 + embeddings | Text search to compare with |
+| fastembed | Optional small local models for search and re-ranking |
+
+## Low-level design
+
+### Step by step: adding a document
+
+1. A file is uploaded and its text is read. [`read_document`](gkg/ingest/files.py)
+2. A fingerprint shows if the file is unchanged, and then it is skipped. [`IngestionService._unchanged`](gkg/ingest/pipeline.py)
+3. The text is split into passages. [`chunk_document`](gkg/text.py)
+4. Claude lists things and links, each with a quote from the text. [`ClaudeExtractor.extract`](gkg/llm/claude.py)
+5. A link that the schema does not allow is thrown away. [`is_valid_triple`](gkg/schema.py)
+6. Each name is compared with names already in the graph. [`EntityResolver.resolve`](gkg/ingest/resolution.py)
+7. New facts are merged, keeping their source passage. [`merge_edge`](gkg/ingest/merge.py)
+8. For a changed document, the old facts are removed in the same step. [`IngestionService._forget`](gkg/ingest/pipeline.py)
+9. Everything is saved together, or nothing is. [`Neo4jGraphStore.transaction`](gkg/adapters/neo4j_graph.py)
+10. Other copies of the service notice the change before they answer. [`IngestionService.refresh`](gkg/ingest/pipeline.py)
+
+### Step by step: answering with the graph
+
+1. Claude suggests a plan: a template name and some values. [`ClaudeLLM.plan`](gkg/llm/claude.py)
+2. The plan is checked against the allowed templates. [`validate_plan`](gkg/query/planner.py)
+3. Names in the question are matched to things in the graph. [`Lexicon.link`](gkg/query/lexicon.py)
+4. The template follows the links. [`TemplateExecutor.path`](gkg/query/templates.py)
+5. Claude writes the answer from the paths found. [`ClaudeLLM.answer_from_paths`](gkg/llm/claude.py)
+6. Sources are attached before it is returned. [`QueryEngine.ask`](gkg/query/engine.py)
+
+### Graph schema
+
+Six entity types: Person, Organization, Product, Project, Policy, Event. Ten relation types, each with allowed ends:
+
+| Relation | From | To | Dated |
+|---|---|---|---|
+| `WORKS_FOR` | Person | Organization | yes |
+| `REPORTS_TO` | Person | Person | yes |
+| `LEADS` | Person | Organization, Project | yes |
+| `OWNS` | Organization, Person | Product, Policy, Project | yes |
+| `PART_OF` | Organization | Organization | yes |
+| `DEPENDS_ON` | Product, Project | Product, Project, Organization | no |
+| `DELIVERS` | Project | Product | no |
+| `GOVERNS` | Policy | Product, Project, Organization | no |
+| `SUPERSEDES` | Policy | Policy | yes |
+| `AFFECTED` | Event | Organization, Product, Project | yes |
+
+A relation whose ends do not fit is thrown away. Every edge keeps the chunk ids, quotes and dates of each statement that supports it.
+
+### Matching names
+
+`EntityResolver.resolve()` tries the strict rules first and stops at the first level that matches:
+
+1. Exact name or known alias.
+2. Same core name, an acronym, or a name plus a descriptor. People have their own rules.
+3. Letter-pattern similarity of at least 0.88. For people the last name must match too.
+
+"API v1" and "API v2" are never joined, because the version numbers differ. If a name matches two existing nodes, those nodes are merged.
+
+### From question to answer
+
+```mermaid
+flowchart LR
+    Q[Question] --> P[Claude picks a template]
+    P --> V{validate_plan}
+    V -->|allowed| L[Match names to nodes] --> T[Run prepared template] --> A[Answer + sources]
+    V -->|refused| F[No answer: 'I could not form a safe query']
+```
+
+Templates: `path`, `history`, `latest_version`, `attribute`, `global`. The checker refuses a path with more than 3 hops, hops whose types do not connect, a target that cannot be reached, and a history question with no date.
+
+### Updating a document
+
+Reading and extraction happen first, outside any transaction. Then the old facts are removed and the new ones added in **one transaction**. If the model or the parser fails, the old version stays complete. A fact also stated by another document survives.
+
+### HTTP API
+
+`POST /v1/ask` · `POST /v1/documents` · `POST /v1/documents/upload` · `GET /v1/documents` · `DELETE /v1/documents/{id}` · `GET /v1/graph/entities` · `GET /v1/graph/subgraph` · `GET /v1/graph/communities` · `/healthz` `/readyz` `/metrics`
+
+## Design decisions
+
+| Decision | Why | ADR |
+|---|---|---|
+| Schema-first extraction with enum-constrained structured outputs and evidence quotes checked against the chunk | A queryable vocabulary; invented edges are dropped and counted | [0001](docs/adr/0001-schema-first-extraction.md) |
+| Ordered resolution rules + trigram similarity + version guard + alias bridging | Merges "P. Raman"/"Priya"; never merges DRP v2/v3 or "Mark Bellamy"/"Marcus Bell" | [0002](docs/adr/0002-entity-resolution.md) |
+| Model picks a template and typed parameters; no LLM-written Cypher; labels/types allowlisted | Safe, testable, fails loudly; equivalent Cypher is shown | [0003](docs/adr/0003-safe-query-generation.md) |
+| Local path search plus global Louvain community summaries | Top-k chunks don't give coverage for global questions | [0004](docs/adr/0004-global-vs-local-search.md) |
+| Graph as an addition to vector, hybrid by default | The measurements show value lookups and weak extraction favour vector | [0005](docs/adr/0005-when-not-to-use-a-graph.md) |
+| Per-chunk assertions on edges (parallel lists) | Exact incremental deletes; intervals recomputed from the remaining evidence | [ARCHITECTURE](docs/ARCHITECTURE.md) |
+
+## Quick start
+
+```bash
+python -m venv .venv && source .venv/bin/activate      # Windows: .venv\Scripts\activate
+pip install -e ".[dev]"
+pytest -q                                               # no network, no API calls
+python -m evals.run_eval                                # offline evaluation + CI quality gate
+python -m evals.run_eval --extractor rules              # extraction ablation
+
+gkg ask "Which teams depend on LedgerCore, directly or indirectly?" --mode all
+gkg ask "Who led Project Atlas before Marcus Bell?" --mode graph
+gkg explore "Notify" --depth 2
+gkg communities
+```
+
+Example (offline, from the run above):
+
+```
+[vector] Fraud Analytics Team
+[graph] Fraud Analytics Team, Mobile Team, Payments Team
+    path p1: LedgerCore <-[DEPENDS_ON]- Sentinel <-[OWNS]- Fraud Analytics Team
+    path p2: LedgerCore <-[DEPENDS_ON]- Halcyon Pay <-[DEPENDS_ON]- Halcyon Wallet <-[OWNS]- Mobile Team
+    path p3: LedgerCore <-[DEPENDS_ON]- Halcyon Pay <-[OWNS]- Payments Team
+    cypher: MATCH (a:Entity {id: $anchor}) MATCH (a)<-[:DEPENDS_ON*1..4]-(n1) MATCH (n1)<-[:OWNS]-(n2:Organization) RETURN DISTINCT n2
+```
+
+With Neo4j and the API (`docker compose up --build`, then open http://localhost:8000 for the small
+Cytoscape explorer):
+
+```bash
+curl -s localhost:8000/v1/ask -H 'Content-Type: application/json' \
+     -d '{"question":"Who leads the team that owns AuthHub?","mode":"graph"}'
+curl -s 'localhost:8000/v1/graph/subgraph?entity=LedgerCore&depth=2'
+curl -s localhost:8000/v1/documents -H 'Content-Type: application/json' \
+     -d '{"documents":[{"id":"doc-1","title":"New team","text":"Ana Silva leads the Legal Department."}]}'
+curl -s localhost:8000/v1/documents/upload -F "file=@org-chart.pdf"      # or use the form on the page
+```
+
+Real runs with Claude: set `ANTHROPIC_API_KEY` (or `ant auth login`), then
+`GKG_LLM_PROVIDER=claude GKG_EXTRACTOR=claude gkg ask "..."`, or `python -m evals.run_eval --live`
+(this costs money).
 
 ## Results (offline, measured)
 
@@ -172,59 +381,6 @@ default stays. Questions worded differently from the documents are where real em
 - The corpus is synthetic and small. Absolute numbers will not transfer to a real corpus; the
   per-type pattern is the point.
 
-## Quick start
-
-```bash
-python -m venv .venv && source .venv/bin/activate      # Windows: .venv\Scripts\activate
-pip install -e ".[dev]"
-pytest -q                                               # no network, no API calls
-python -m evals.run_eval                                # offline evaluation + CI quality gate
-python -m evals.run_eval --extractor rules              # extraction ablation
-
-gkg ask "Which teams depend on LedgerCore, directly or indirectly?" --mode all
-gkg ask "Who led Project Atlas before Marcus Bell?" --mode graph
-gkg explore "Notify" --depth 2
-gkg communities
-```
-
-Example (offline, from the run above):
-
-```
-[vector] Fraud Analytics Team
-[graph] Fraud Analytics Team, Mobile Team, Payments Team
-    path p1: LedgerCore <-[DEPENDS_ON]- Sentinel <-[OWNS]- Fraud Analytics Team
-    path p2: LedgerCore <-[DEPENDS_ON]- Halcyon Pay <-[DEPENDS_ON]- Halcyon Wallet <-[OWNS]- Mobile Team
-    path p3: LedgerCore <-[DEPENDS_ON]- Halcyon Pay <-[OWNS]- Payments Team
-    cypher: MATCH (a:Entity {id: $anchor}) MATCH (a)<-[:DEPENDS_ON*1..4]-(n1) MATCH (n1)<-[:OWNS]-(n2:Organization) RETURN DISTINCT n2
-```
-
-With Neo4j and the API (`docker compose up --build`, then open http://localhost:8000 for the small
-Cytoscape explorer):
-
-```bash
-curl -s localhost:8000/v1/ask -H 'Content-Type: application/json' \
-     -d '{"question":"Who leads the team that owns AuthHub?","mode":"graph"}'
-curl -s 'localhost:8000/v1/graph/subgraph?entity=LedgerCore&depth=2'
-curl -s localhost:8000/v1/documents -H 'Content-Type: application/json' \
-     -d '{"documents":[{"id":"doc-1","title":"New team","text":"Ana Silva leads the Legal Department."}]}'
-curl -s localhost:8000/v1/documents/upload -F "file=@org-chart.pdf"      # or use the form on the page
-```
-
-Real runs with Claude: set `ANTHROPIC_API_KEY` (or `ant auth login`), then
-`GKG_LLM_PROVIDER=claude GKG_EXTRACTOR=claude gkg ask "..."`, or `python -m evals.run_eval --live`
-(this costs money).
-
-## Design decisions
-
-| Decision | Why | ADR |
-|---|---|---|
-| Schema-first extraction with enum-constrained structured outputs and evidence quotes checked against the chunk | A queryable vocabulary; invented edges are dropped and counted | [0001](docs/adr/0001-schema-first-extraction.md) |
-| Ordered resolution rules + trigram similarity + version guard + alias bridging | Merges "P. Raman"/"Priya"; never merges DRP v2/v3 or "Mark Bellamy"/"Marcus Bell" | [0002](docs/adr/0002-entity-resolution.md) |
-| Model picks a template and typed parameters; no LLM-written Cypher; labels/types allowlisted | Safe, testable, fails loudly; equivalent Cypher is shown | [0003](docs/adr/0003-safe-query-generation.md) |
-| Local path search plus global Louvain community summaries | Top-k chunks don't give coverage for global questions | [0004](docs/adr/0004-global-vs-local-search.md) |
-| Graph as an addition to vector, hybrid by default | The measurements show value lookups and weak extraction favour vector | [0005](docs/adr/0005-when-not-to-use-a-graph.md) |
-| Per-chunk assertions on edges (parallel lists) | Exact incremental deletes; intervals recomputed from the remaining evidence | [ARCHITECTURE](docs/ARCHITECTURE.md) |
-
 ## What's implemented
 
 | Area | Details |
@@ -277,6 +433,48 @@ deploy/        k8s/, prometheus.yml
 `GKG_API_KEY`, `GKG_EMBEDDING_PROVIDER`, `GKG_RERANKER`, `GKG_MAX_UPLOAD_MB`,
 `GKG_MAX_CHUNKS_PER_DOCUMENT`, `GKG_EXTRACTION_WORKERS`, and price settings for cost estimates.
 
+<details>
+<summary>All 32 settings with their defaults</summary>
+
+From [`gkg/config.py`](gkg/config.py):
+
+| Environment variable | Default | Notes |
+|---|---|---|
+| `GKG_ENV` | `dev` |  |
+| `GKG_LLM_PROVIDER` | `fake` |  |
+| `GKG_EXTRACTOR` | `fixture` |  |
+| `GKG_CLAUDE_MODEL` | `claude-opus-5-5` |  |
+| `GKG_CLAUDE_EFFORT` | `medium` |  |
+| `GKG_CLAUDE_MAX_TOKENS` | `16000` |  |
+| `GKG_CLAUDE_FALLBACKS` | `True` |  |
+| `GKG_GRAPH_BACKEND` | `memory` |  |
+| `GKG_NEO4J_URI` | `bolt://localhost:7687` |  |
+| `GKG_NEO4J_USER` | `neo4j` |  |
+| `GKG_NEO4J_PASSWORD` | empty |  |
+| `GKG_NEO4J_DATABASE` | `neo4j` |  |
+| `GKG_CORPUS_DIR` | `data/corpus` |  |
+| `GKG_ANNOTATIONS_PATH` | `data/annotations.txt` |  |
+| `GKG_QUESTIONS_PATH` | `evals/questions.jsonl` |  |
+| `GKG_CHUNK_WORDS` | `120` |  |
+| `GKG_TOP_K` | `4` |  |
+| `GKG_EMBEDDING_PROVIDER` | `hashing` |  |
+| `GKG_EMBEDDING_MODEL` | `BAAI/bge-small-en-v1.5` |  |
+| `GKG_EMBEDDING_DIM` | `512` | hashing only |
+| `GKG_RERANKER` | `none` |  |
+| `GKG_RERANK_MODEL` | `Xenova/ms-marco-MiniLM-L-6-v2` |  |
+| `GKG_RERANK_CANDIDATES` | `20` |  |
+| `GKG_EXTRACTION_WORKERS` | `4` | model calls at the same time per document |
+| `GKG_MAX_UPLOAD_MB` | `25` |  |
+| `GKG_MAX_CHUNKS_PER_DOCUMENT` | `500` | one extraction call each |
+| `GKG_COMMUNITY_SEED` | `42` |  |
+| `GKG_API_KEY` | empty | empty = auth disabled (dev only) |
+| `GKG_LOAD_CORPUS_ON_STARTUP` | `True` | only into an empty graph |
+| `GKG_PRICE_INPUT_PER_MTOK` | `5.0` |  |
+| `GKG_PRICE_OUTPUT_PER_MTOK` | `25.0` |  |
+| `GKG_PRICE_CACHE_READ_PER_MTOK` | `0.5` |  |
+
+</details>
+
 ## Run in a dev container
 
 Needs Docker Desktop and VS Code with the **Dev Containers** extension (or the `devcontainer` CLI).
@@ -308,6 +506,18 @@ Forwarded ports: 8000, 7474, 7687. CI builds the same setup and runs the tests i
 - One global question; global-search quality is essentially unmeasured.
 
 Design decisions are documented in `docs/`.
+
+## Glossary
+
+| Word | Meaning |
+|---|---|
+| **Entity** | A thing with a name: a person, team or product |
+| **Relation** | A link between two things, such as "owns" |
+| **Ontology** | The list of allowed things and links |
+| **Provenance** | Where a fact came from |
+| **Entity resolution** | Deciding that two names mean the same thing |
+| **Transaction** | Several changes saved together, or not at all |
+| **Community** | A group of things that are closely linked |
 
 ## License
 
